@@ -38,11 +38,13 @@ cce_fact() {
 }
 
 cce_finish() {
-    local code=${0##*/} status reason summary IFS=,
-    cce_json_quote "${code%.sh}" code
+    local code=${0##*/} title status reason summary IFS=,
+    code=${code%.sh}
+    cce_json_quote "${cce_title:-$code}" title
+    cce_json_quote "$code" code
     cce_set_result "$1" status
     cce_json_quote "$2" reason
     cce_json_quote "$3" summary
-    printf '{"schema_version":1,"code":%s,"status":"%s","reason_code":%s,"evidence":%s,"evidence_items":[%s]}\n' \
-        "$code" "$status" "$reason" "$summary" "${cce_facts[*]}"
+    printf '{"schema_version":1,"code":%s,"scope":"Linux","title":%s,"status":"%s","reason_code":%s,"evidence":%s,"evidence_items":[%s]}\n' \
+        "$code" "$title" "$status" "$reason" "$summary" "${cce_facts[*]}"
 }

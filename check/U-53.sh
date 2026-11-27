@@ -4,6 +4,7 @@ set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result || exit 2
 
+readonly cce_title='FTP 서비스 정보 노출 제한'
 readonly DISCLOSURE_PATTERN='(vsftpd|proftpd|pure-?ftpd|[0-9]+\.[0-9]+(\.[0-9]+)?)'
 
 unverified() {

@@ -83,7 +83,7 @@ bash check/lib/refresh.sh
 ansible 서버그룹 -b -m ansible.builtin.script -a dist/U-54.sh
 ```
 
-점검 결과는 표준 출력에 한 줄의 JSON으로 기록됩니다. `status`와 근거 항목의 `result`는 `pass` 또는 `fail`입니다. U-54~U-67의 종료 코드 0은 기준 충족, 1은 기준 미충족, 2는 수동 확인 필요 또는 실행 오류입니다. 수동 확인 사유는 `reason_code`와 `evidence_items`에 기록됩니다.
+점검 결과는 표준 출력에 JSON 한 줄로 기록됩니다. 보고서 필수 필드인 `code`, `scope`, `title`, `status`, `evidence`를 포함하며 `scope`는 `Linux`입니다. `status`와 근거 항목의 `result`는 `pass` 또는 `fail`입니다. U-54~U-67의 종료 코드 0은 기준 충족, 1은 기준 미충족, 2는 수동 확인 필요 또는 실행 오류입니다. 수동 확인 사유는 `reason_code`와 `evidence_items`에 기록됩니다.
 
 - FTP 점검은 vsftpd와 ProFTPD의 리스너 및 설정을 확인합니다. 방화벽, 복합 가상 호스트, 레거시 데몬으로만 제어되는 정책은 수동 확인이 필요할 수 있습니다. SNMP 점검은 Net-SNMP 설정을 확인하며 기존 v3 키만으로 원본 암호의 복잡도를 확인할 수 없는 경우 수동 확인을 기록합니다.
 - U-64는 `--policy FILE`로 원격 호스트에 있는 승인된 패치 검토 기록을 받으며, 이 JSON을 읽을 때 `jq`를 사용합니다. JSON의 문자열 필드는 `os_id`, `os_version`, `kernel_release`, `policy_reference`, `supported_until`, `last_review`입니다. 날짜는 `YYYY-MM-DD`, `review_interval_days`는 양의 정수, `vendor_advisories_applied`는 검토 후 적용 여부를 나타내는 불리언입니다. 벤더 지원 기간과 권고사항 적용 기록을 파일에 기입하면 스크립트가 실행 중인 OS·커널과 검토 주기를 대조합니다.
