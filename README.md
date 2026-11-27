@@ -72,15 +72,34 @@
 | U-66 | 정책에 따른 시스템 로깅 설정 | 신창민 |
 | U-67 | 로그 디렉터리 소유자 및 권한 설정 | 신창민 |
 
-## U-53~U-67 실행
+## 공통 함수 사용
 
-U-53~U-67은 Ubuntu와 Rocky 등 systemd 기반 Linux에서 Bash 4.4 이상으로 실행합니다. 저장소에서 직접 점검할 때는 `sudo bash check/U-54.sh`처럼 실행합니다. 점검 파일은 필요한 서비스 점검 함수와 공통 JSON 출력을 불러옵니다.
-
-Ansible 컨트롤러에서는 아래 명령으로 공통 함수를 합친 단독 실행본을 생성한 뒤 필요한 파일을 전송합니다.
+점검 스크립트 상단에서 필요한 모듈을 불러옵니다. 아래는 계정과 파일 권한을 읽는 예입니다.
 
 ```bash
-bash check/lib/refresh.sh
-ansible 서버그룹 -b -m ansible.builtin.script -a dist/U-54.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" linux accounts config modes || exit 2
+uid_min=$(cce_login_defs_number /etc/login.defs UID_MIN 1000)
+metadata=$(cce_file_stat /etc/passwd) || exit 2
+read -r uid gid mode <<< "$metadata"
+```
+
+| 모듈 | 함수와 인수 | 결과 |
+| --- | --- | --- |
+| `accounts` | `cce_login_defs_number FILE KEY DEFAULT` | 마지막 숫자 설정값을 출력합니다. 읽을 값이 없으면 `DEFAULT`를 사용합니다. |
+| `accounts` | `cce_no_login_shell SHELL` | `/sbin/nologin` 등 로그인 대상에서 제외할 셸 경로면 0을 반환합니다. |
+| `accounts` | `cce_nss_records DATABASE [KEY]` | `passwd` 또는 `group` 레코드를 출력합니다. 0은 성공, 1은 조회 오류, 2는 단일 키 미발견입니다. |
+| `config` | `cce_config_word_values FILE KEY` | `allow 계정명`처럼 공백으로 구분된 설정에서 해당 키의 값을 줄별로 출력합니다. |
+| `modes` | `cce_file_stat PATH [nofollow 또는 follow]` | 숫자 UID·GID와 8진수 권한을 출력합니다. 기본은 링크 자체이며 `follow`는 링크 대상을 조회합니다. |
+| `modes` | `cce_mode_ok UID MODE MASK [EXPECTED_UID]` | 기대 UID와 일치하고 허용된 권한 비트만 있으면 0입니다. 기대 UID 기본값은 0입니다. |
+
+`cce_nss_records`와 `cce_file_stat`을 쓸 때는 `linux`도 불러옵니다. Linux 서비스는 `result linux net`을 불러온 뒤 `cce_network boot`와 `cce_service NAMES PROTOCOLS PORTS`로 확인합니다. 세 인수에는 각각 서비스 이름, 프로토콜, 포트 정규식을 전달합니다.
+
+## U-53~U-67 실행
+
+U-53~U-67은 Ubuntu와 Rocky 등 systemd 기반 Linux에서 Bash 4.4 이상으로 실행합니다. 점검할 서버에 `CCE-UNIX/` 전체를 디렉터리 구조 그대로 옮긴 뒤, 해당 디렉터리에서 실행할 항목을 지정합니다. 각 점검 스크립트는 `check/lib/`의 공통 함수와 `check/cce_result.sh`의 JSON 출력 함수를 자동으로 불러옵니다.
+
+```bash
+sudo bash check/U-53.sh
 ```
 
 점검 결과는 표준 출력에 JSON 한 줄로 기록됩니다. 보고서 필수 필드인 `code`, `scope`, `title`, `status`, `evidence`를 포함하며 `scope`는 `Linux`입니다. `status`와 근거 항목의 `result`는 `pass` 또는 `fail`입니다. U-54~U-67의 종료 코드 0은 기준 충족, 1은 기준 미충족, 2는 수동 확인 필요 또는 실행 오류입니다. 수동 확인 사유는 `reason_code`와 `evidence_items`에 기록됩니다.
@@ -89,5 +108,3 @@ ansible 서버그룹 -b -m ansible.builtin.script -a dist/U-54.sh
 - U-64는 `--policy FILE`로 원격 호스트에 있는 승인된 패치 검토 기록을 받으며, 이 JSON을 읽을 때 `jq`를 사용합니다. JSON의 문자열 필드는 `os_id`, `os_version`, `kernel_release`, `policy_reference`, `supported_until`, `last_review`입니다. 날짜는 `YYYY-MM-DD`, `review_interval_days`는 양의 정수, `vendor_advisories_applied`는 검토 후 적용 여부를 나타내는 불리언입니다. 벤더 지원 기간과 권고사항 적용 기록을 파일에 기입하면 스크립트가 실행 중인 OS·커널과 검토 주기를 대조합니다.
 - U-65는 `--approved-source SOURCE`를 반복해 승인된 NTP 서버를 받습니다. 현재 선택된 피어와 대조할 수 있도록 IP 주소를 사용할 수 있습니다. Chrony와 systemd-timesyncd에서 구성된 원본 호스트명을 확인할 수 있는 경우 호스트명도 사용할 수 있습니다.
 - U-66은 `--policy FILE`로 승인된 로깅 규칙을 받습니다. 파일에 `authpriv.* /var/log/secure`처럼 rsyslog selector와 목적지를 한 줄에 하나씩 입력합니다. `journal persistent` 행은 디스크 저널에 현재 부팅 기록이 있는지 확인합니다. 원격 수집기 수신과 복합 rsyslog ruleset은 수동 확인이 필요합니다.
-
-점검이나 공통 함수를 수정한 후 `bash check/lib/refresh.sh`로 dist 실행본을 다시 생성합니다. `bash check/lib/refresh.sh --check`는 생성할 파일의 Bash 구문을 확인하고, dist가 있으면 기존 실행본과도 비교합니다.
