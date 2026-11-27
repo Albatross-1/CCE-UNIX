@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
+# /U-02-fix.sh
 # U-02 조치 (Rocky/RHEL 8, authselect). 실패하면 설정 파일과 authselect 기능을 복구
-# 사용: sudo bash fix/U-02.sh                (정책 설정 -> 계정 기간 -> 비밀번호 변경 -> 재점검)
-#       sudo bash fix/U-02.sh --config-only  (정책 설정 -> 재점검, 계정은 변경하지 않음)
-# 위치: 점검 파일은 U-02.sh, 이 파일은 그 아래 fix/U-02.sh (code 는 파일 이름에서 생성)
-# 결과: JSON 한 줄 (표준 출력), 재점검 결과는 U-02_result.json
+# 사용: sudo bash U-02-fix.sh                (정책 설정 -> 계정 기간 -> 비밀번호 변경 -> 재점검)
+#       sudo bash U-02-fix.sh --defer        (비밀번호를 지금 바꾸지 않고 chage -d 0 으로 변경 강제)
+#       sudo bash U-02-fix.sh --config-only  (정책 설정 -> 재점검, 계정은 변경하지 않음)
+# 같은 폴더에 점검 파일 U-02.sh 필요 (재점검 결과는 파일로 저장하지 않음)
+# 결과: JSON 한 줄 (표준 출력)
 # 종료 코드: 0=성공하고 재점검 양호, 그 외=실패 또는 남은 항목 있음
 set -euo pipefail
 export PATH="$PATH:/usr/sbin:/sbin"
@@ -15,9 +17,9 @@ LOGIN="$ETC/login.defs"
 FILES=("$QUALITY" "$HISTORY" "$LOGIN")
 
 APPLY_ACCOUNTS=1
+DEFER=0
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RECHECK=""
-RECHECK_FILE="$PWD/U-02_result.json"
 RESULT="실패"
 CHANGED=()
 MESSAGES=()
@@ -37,6 +39,7 @@ cce_fact() {
 
 cce_finish() {
     local filename=${0##*/}
+    filename=${filename%-fix.sh} # U-02-fix.sh 도 code 는 U-02
     # -I: 현재 폴더의 json.py 등을 불러오지 않음 / C.UTF-8: 한글 출력 보장
     LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$1" "$2" "$3" "${cce_facts[@]}" <<'PY'
 import json
@@ -104,7 +107,7 @@ report() {
         cce_fact fix.change "${item%%:*}" "기준 적용" "${item#*: }" 정보
     done
     if [ -n "$RECHECK" ]; then
-        cce_fact fix.recheck "$RECHECK_FILE" "양호" "$RECHECK" "$RECHECK"
+        cce_fact fix.recheck "U-02.sh" "양호" "$RECHECK" "$RECHECK"
     fi
 
     local IFS=';'
@@ -150,6 +153,7 @@ case "${1:-}" in
     "") ;;
     --accounts) ;; # 이전 옵션 (이제 기본 동작)
     --config-only) APPLY_ACCOUNTS=0 ;;
+    --defer) DEFER=1 ;;
     *) die "알 수 없는 옵션: $1" ;;
 esac
 [ "$(id -u)" -eq 0 ] || die "sudo 로 실행하세요"
@@ -240,12 +244,25 @@ if [ "$APPLY_ACCOUNTS" -eq 1 ]; then
             log "[유지] $user: 비밀번호 변경일이 90일 이내"
             continue
         fi
+        if [ "$DEFER" -eq 1 ]; then
+            if chage -d 0 "$user"; then
+                CHANGED+=("$user: 다음 로그인 때 비밀번호 변경 강제 (chage -d 0)")
+                log "[필요] $user: 비밀번호를 바꾸기 전까지 취약. 만료 상태에서는 cron 작업이 실패할 수 있음"
+            else
+                log "[실패] $user: 변경 강제 설정 실패"
+            fi
+            continue
+        fi
         echo >&2
         echo "== $user 비밀번호 변경: 대/소문자, 숫자, 특수문자 포함 8자 이상 ==" >&2
-        if passwd "$user" >&2; then
+        ok=0
+        passwd "$user" >&2 && ok=1
+        # passwd 성공 여부와 함께 변경일이 실제로 기록됐는지 확인
+        last=$(awk -F: -v u="$user" '$1==u {print $3}' "$ETC/shadow")
+        if [ "$ok" -eq 1 ] && [ -n "$last" ] && [ "$last" != 0 ]; then
             CHANGED+=("$user: 비밀번호 변경")
         else
-            log "[필요] $user: 비밀번호 변경 실패 (sudo passwd $user)"
+            log "[필요] $user: 비밀번호 변경 미완료 (sudo passwd $user)"
         fi
     done
 else
@@ -253,12 +270,15 @@ else
 fi
 
 # ---------- 3) 재점검 ----------
-check="$SCRIPT_DIR/../U-02.sh"
+check="$SCRIPT_DIR/U-02.sh"
 [ -f "$check" ] || die "재점검 불가: $check 없음"
-[ ! "$check" -ef "$0" ] || die "재점검 불가: 조치 파일은 fix 폴더에 두어야 함"
 rc=0
-bash "$check" >"$RECHECK_FILE" || rc=$?
-RECHECK=$(python3 -I -c 'import json, sys
-print(json.load(open(sys.argv[1], encoding="utf-8"))["status"])' "$RECHECK_FILE") ||
-    die "재점검 결과를 읽지 못함"
+output=$(bash "$check") || rc=$? # 파일을 만들지 않고 변수에 저장
+parsed=$(printf '%s' "$output" | LC_ALL=C.UTF-8 python3 -I -c 'import json, sys
+d = json.load(sys.stdin)
+print(d["status"])
+print(d["evidence"])') || die "재점검 결과를 읽지 못함"
+RECHECK=${parsed%%$'\n'*}
+# 남은 항목이 있으면 최종 JSON 의 evidence 에 함께 기록
+[ "$RECHECK" = 양호 ] || log "[재점검] ${parsed#*$'\n'}"
 exit "$rc"
