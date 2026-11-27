@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# /U-02.sh
 # U-02 비밀번호 관리정책 설정 - 점검 전용(Linux). 설정은 바꾸지 않음
 # 기준: 영문 대/소문자·숫자·특수문자 포함 8자 이상, 최소 1일, 최대 90일, 이전 비밀번호 4개 이상 기억
 # 결과: JSON 한 줄 (표준 출력). code 는 파일 이름에서 가져오므로 U-02.sh 로 저장
@@ -226,7 +227,7 @@ fi
 # ---------- 3. 기존 계정 (root 포함) ----------
 # login.defs 는 새 계정에만 적용되므로 shadow 의 실제 값을 확인
 src="$ETC/shadow"
-expected="변경일 존재, 최소 ${MIN_DAYS}일 이상, 최대 ${MAX_DAYS}일 이하"
+expected="비밀번호 변경 완료(변경일 존재), 최소 ${MIN_DAYS}일 이상, 최대 ${MAX_DAYS}일 이하"
 if [ -r "$src" ]; then
     count=0
     while IFS=: read -r user hash last min max _; do
@@ -237,6 +238,9 @@ if [ -r "$src" ]; then
         if [ -z "$last" ]; then
             # shadow(5): 변경일이 비어 있으면 사용 기간 기능이 꺼짐
             observed="변경일 없음, $observed"
+        elif [ "$last" = 0 ]; then
+            # chage -d 0: 변경을 요구하는 상태이며 아직 비밀번호를 바꾸지 않음
+            observed="변경 필요 상태(변경일 0), $observed"
         elif is_int "${min:-x}" && is_int "${max:-x}" &&
              [ "$min" -ge "$MIN_DAYS" ] && [ "$max" -ge 1 ] && [ "$max" -le "$MAX_DAYS" ]; then
             result=양호
