@@ -1,65 +1,57 @@
 #!/usr/bin/env bash
-# Refresh the shared code inside each file transferred by ansible.builtin.script.
 set -euo pipefail
 
 check_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+dist_dir=$check_dir/../dist
+load_prefix='source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" '
+load_suffix=' || exit 2'
 check_only=false
 case $#:${1-} in
     0:) ;;
     1:--check) check_only=true ;;
-    *) printf 'Usage: %s [--check]\n' "${0##*/}" >&2; exit 2 ;;
+    *) printf '사용법: %s [--check]\n' "${0##*/}" >&2; exit 2 ;;
 esac
 
-embed_libraries() {
-    local script=$1 line names library
-    local embedded=false skipping=false
+# 원본의 라이브러리 호출 한 줄을 복사할 함수 본문으로 바꾼다.
+bundle_check() {
+    local script=$1 line bundled=false
     local -a libraries
     while IFS= read -r line || [[ -n $line ]]; do
-        case $line in
-            '# BEGIN CCE LIBS: '*)
-                [[ $embedded == false ]] || return 1
-                embedded=true
-                skipping=true
-                printf '%s\n' "$line"
-                names=${line#'# BEGIN CCE LIBS: '}
-                read -ra libraries <<< "$names"
-                for library in "${libraries[@]}"; do
-                    printf '\n# %s\n' "$library"
-                    case $library in
-                        result) cat -- "$check_dir/cce_result.sh" || return 1 ;;
-                        linux|config|net|ip|modes|ftp|snmp) cat -- "$check_dir/lib/$library.sh" || return 1 ;;
-                        *) return 1 ;;
-                    esac
-                done
-                printf '\n'
-                ;;
-            '# END CCE LIBS')
-                [[ $skipping == true ]] || return 1
-                skipping=false
-                printf '%s\n' "$line"
-                ;;
-            *)
-                if [[ $skipping == false ]]; then printf '%s\n' "$line"; fi
-                ;;
-        esac
+        if [[ $line != "$load_prefix"* ]]; then
+            printf '%s\n' "$line"
+            continue
+        fi
+        [[ $bundled == false && $line == *"$load_suffix" ]] || return 1
+        line=${line#"$load_prefix"}
+        read -r -a libraries <<< "${line%"$load_suffix"}"
+        [[ ${libraries[0]-} == result ]] || return 1
+        bash "$check_dir/lib/load.sh" "${libraries[@]}" || return 1
+        bundled=true
     done < "$script"
-    [[ $embedded == true && $skipping == false ]]
+    [[ $bundled == true ]]
 }
 
-temporary=
-trap 'if [[ -n $temporary ]]; then unlink -- "$temporary"; fi' EXIT
+if [[ $check_only == true ]]; then
+    staging=$(mktemp -d)
+else
+    mkdir -p -- "$dist_dir"
+    staging=$(mktemp -d "$dist_dir/.cce-build.XXXXXXXX")
+fi
+trap 'rm -r -- "$staging"' EXIT
+
 for script in "$check_dir"/U-{53..67}.sh; do
-    temporary=$(mktemp "${script}.XXXXXX")
-    embed_libraries "$script" > "$temporary"
-    bash -n "$temporary"
-    if cmp -s -- "$script" "$temporary"; then
-        unlink -- "$temporary"
-    elif [[ $check_only == true ]]; then
-        printf '%s has stale embedded libraries\n' "${script##*/}" >&2
+    name=${script##*/}
+    if ! bundle_check "$script" > "$staging/$name" || ! bash -n "$staging/$name"; then
+        printf '%s 실행본을 생성하지 못했습니다.\n' "$name" >&2
         exit 1
-    else
-        chmod --reference="$script" "$temporary"
-        mv -- "$temporary" "$script"
     fi
-    temporary=
+    if [[ $check_only == true && -d $dist_dir ]] && ! cmp -s -- "$dist_dir/$name" "$staging/$name"; then
+        printf 'dist/%s를 다시 생성하세요.\n' "$name" >&2
+        exit 1
+    fi
+    chmod --reference="$script" "$staging/$name"
 done
+
+if [[ $check_only == false ]]; then
+    mv -- "$staging"/U-{53..67}.sh "$dist_dir/"
+fi

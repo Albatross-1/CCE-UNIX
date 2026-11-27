@@ -1,52 +1,48 @@
 cce_facts=()
 
-cce_normalize_result() {
+# 판정은 보고서와 개별 근거에서 모두 pass 또는 fail로 기록한다.
+cce_set_result() {
     case "${1,,}" in
-        pass|met) printf '%s\n' pass ;;
-        *) printf '%s\n' fail ;;
+        pass|met) printf -v "$2" '%s' pass ;;
+        *) printf -v "$2" '%s' fail ;;
     esac
 }
 
-cce_fact() {
-    (( $# == 5 )) || return 2
-    local result=fail
-    case "${5,,}" in pass|met) result=pass ;; esac
-    cce_facts+=("$1" "$2" "$3" "$4" "$result")
-}
-
 cce_json_quote() {
-    local value=$1 number byte escape
+    local LC_ALL=C value=$1 prefix byte escape control=$'[\x01-\x1f]'
     value=${value//\\/\\\\}
     value=${value//\"/\\\"}
-    for ((number=1; number<32; number++)); do
-        printf -v byte '\\x%02x' "$number"
-        printf -v byte '%b' "$byte"
-        if [[ $value == *"$byte"* ]]; then
-            printf -v escape '\\u%04x' "$number"
-            value=${value//"$byte"/$escape}
-        fi
+    # 남아 있는 제어 문자를 찾아 같은 바이트를 한 번에 이스케이프한다.
+    while [[ $value == *$control* ]]; do
+        prefix=${value%%$control*}
+        byte=${value#"$prefix"}
+        byte=${byte:0:1}
+        printf -v escape '\\u%04x' "'$byte"
+        value=${value//"$byte"/"$escape"}
     done
-    REPLY=\"$value\"
+    printf -v "$2" '"%s"' "$value"
+}
+
+# 근거 이름, 조회한 곳, 기준, 실제 확인한 값, 판정 순서로 받는다.
+cce_fact() {
+    (( $# == 5 )) || return 2
+    local key source expected observed result fact
+    cce_json_quote "$1" key
+    cce_json_quote "$2" source
+    cce_json_quote "$3" expected
+    cce_json_quote "$4" observed
+    cce_set_result "$5" result
+    printf -v fact '{"key":%s,"source":%s,"expected":%s,"observed":%s,"result":"%s"}' \
+        "$key" "$source" "$expected" "$observed" "$result"
+    cce_facts+=("$fact")
 }
 
 cce_finish() {
-    local filename=${0##*/} status reason summary key source expected observed result
-    local REPLY index separator=
-    status=$(cce_normalize_result "$1")
-    cce_json_quote "${filename%.sh}"; filename=$REPLY
-    cce_json_quote "$2"; reason=$REPLY
-    cce_json_quote "$3"; summary=$REPLY
-    printf '{"schema_version":1,"code":%s,"status":"%s","reason_code":%s,"evidence":%s,"evidence_items":[' \
-        "$filename" "$status" "$reason" "$summary"
-    for ((index=0; index<${#cce_facts[@]}; index+=5)); do
-        cce_json_quote "${cce_facts[index]}"; key=$REPLY
-        cce_json_quote "${cce_facts[index+1]}"; source=$REPLY
-        cce_json_quote "${cce_facts[index+2]}"; expected=$REPLY
-        cce_json_quote "${cce_facts[index+3]}"; observed=$REPLY
-        result=${cce_facts[index+4]}
-        printf '%s{"key":%s,"source":%s,"expected":%s,"observed":%s,"result":"%s"}' \
-            "$separator" "$key" "$source" "$expected" "$observed" "$result"
-        separator=,
-    done
-    printf ']}\n'
+    local code=${0##*/} status reason summary IFS=,
+    cce_json_quote "${code%.sh}" code
+    cce_set_result "$1" status
+    cce_json_quote "$2" reason
+    cce_json_quote "$3" summary
+    printf '{"schema_version":1,"code":%s,"status":"%s","reason_code":%s,"evidence":%s,"evidence_items":[%s]}\n' \
+        "$code" "$status" "$reason" "$summary" "${cce_facts[*]}"
 }

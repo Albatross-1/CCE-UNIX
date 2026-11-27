@@ -74,7 +74,14 @@
 
 ## U-53~U-67 실행
 
-systemd 기반 Linux에서 Bash 4.4 이상으로 실행합니다. U-53~U-67의 각 실행 파일에는 공통 Bash 함수가 포함되어 있습니다. Ansible에서는 `ansible 서버그룹 -b -m ansible.builtin.script -a check/U-54.sh`처럼 점검 파일 하나를 전송해 실행할 수 있습니다.
+U-53~U-67은 Ubuntu와 Rocky 등 systemd 기반 Linux에서 Bash 4.4 이상으로 실행합니다. 저장소에서 직접 점검할 때는 `sudo bash check/U-54.sh`처럼 실행합니다. 점검 파일은 필요한 서비스 점검 함수와 공통 JSON 출력을 불러옵니다.
+
+Ansible 컨트롤러에서는 아래 명령으로 공통 함수를 합친 단독 실행본을 생성한 뒤 필요한 파일을 전송합니다.
+
+```bash
+bash check/lib/refresh.sh
+ansible 서버그룹 -b -m ansible.builtin.script -a dist/U-54.sh
+```
 
 점검 결과는 표준 출력에 한 줄의 JSON으로 기록됩니다. `status`와 근거 항목의 `result`는 `pass` 또는 `fail`입니다. U-54~U-67의 종료 코드 0은 기준 충족, 1은 기준 미충족, 2는 수동 확인 필요 또는 실행 오류입니다. 수동 확인 사유는 `reason_code`와 `evidence_items`에 기록됩니다.
 
@@ -83,4 +90,4 @@ systemd 기반 Linux에서 Bash 4.4 이상으로 실행합니다. U-53~U-67의 �
 - U-65는 `--approved-source SOURCE`를 반복해 승인된 NTP 서버를 받습니다. 현재 선택된 피어와 대조할 수 있도록 IP 주소를 사용할 수 있습니다. Chrony와 systemd-timesyncd에서 구성된 원본 호스트명을 확인할 수 있는 경우 호스트명도 사용할 수 있습니다.
 - U-66은 `--policy FILE`로 승인된 로깅 규칙을 받습니다. 파일에 `authpriv.* /var/log/secure`처럼 rsyslog selector와 목적지를 한 줄에 하나씩 입력합니다. `journal persistent` 행은 디스크 저널에 현재 부팅 기록이 있는지 확인합니다. 원격 수집기 수신과 복합 rsyslog ruleset은 수동 확인이 필요합니다.
 
-공통 Bash 함수를 수정한 후 `bash check/lib/refresh.sh`로 실행 파일에 반영합니다.
+점검이나 공통 함수를 수정한 후 `bash check/lib/refresh.sh`로 dist 실행본을 다시 생성합니다. `bash check/lib/refresh.sh --check`는 생성할 파일의 Bash 구문을 확인하고, dist가 있으면 기존 실행본과도 비교합니다.

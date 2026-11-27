@@ -69,7 +69,7 @@ ftp_legacy_entries() {
     done
 }
 
-ftp_prepare() {
+ftp_in_use() {
     cce_network boot && cce_service "$ftp_names" tcp '21|990' || return 1
     if ! ftp_legacy_entries; then
         cce_manual ftp.legacy 'inetd, xinetd' '레거시 FTP 설정을 읽지 못했습니다.'
@@ -79,9 +79,6 @@ ftp_prepare() {
     for file in "${ftp_legacy[@]}"; do
         cce_manual ftp.legacy "$file" '활성 레거시 FTP 항목의 정책을 수동 확인해야 합니다.'
     done
-}
-
-ftp_in_use() {
     if cce_service_present || (( ${#ftp_legacy[@]} )); then
         return 0
     fi
