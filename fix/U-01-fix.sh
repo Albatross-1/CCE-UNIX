@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # U-01 조치(SSH): PermitRootLogin no 적용. 실패하면 원래 설정으로 복구
-# 결과: YAML (표준 출력) / 종료 코드: 0=성공, 그 외=실패
+# 결과: JSON 한 줄 (표준 출력) / 종료 코드: 0=성공, 그 외=실패
+# code 는 파일 이름에서 가져오므로 fix/U-01.sh 로 저장
 set -euo pipefail
 export PATH="$PATH:/usr/sbin:/sbin"
 DIR=${SSH_DIR:-/etc/ssh}
@@ -15,23 +16,46 @@ MESSAGES=()      # 결과에 남길 메시지
 BEFORE=""
 BACKUP_DONE=0
 RESTORED=false
+RELOADED=1
 ERRLINE=""
 
 log() { MESSAGES+=("$*"); }
 die() { log "[중단] $*"; exit 1; }
 
-# YAML 작은따옴표 문자열, 빈 값은 null
-quote() {
-    local q="'"
-    if [ -z "$1" ]; then echo null; else printf "'%s'\n" "${1//$q/$q$q}"; fi
+# ---------- 출력 함수 ----------
+cce_facts=()
+
+cce_fact() {
+    (( $# == 5 )) || return 2
+    cce_facts+=("$@")
 }
-list() { # list 키 값...
-    local key=$1 v
-    shift
-    if [ "$#" -eq 0 ]; then echo "$key: []"; return; fi
-    echo "$key:"
-    for v in "$@"; do echo "  - $(quote "$v")"; done
+
+cce_finish() {
+    local filename=${0##*/}
+    # -I: 현재 폴더의 json.py 등을 불러오지 않음 / C.UTF-8: 한글 출력 보장
+    LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$1" "$2" "$3" "${cce_facts[@]}" <<'PY'
+import json
+import sys
+
+code, status, reason, summary, *values = sys.argv[1:]
+fields = ("key", "source", "expected", "observed", "result")
+width = len(fields)
+items = [
+    dict(zip(fields, values[i:i + width]))
+    for i in range(0, len(values), width)
+]
+
+print(json.dumps({
+    "schema_version": 1,
+    "code": code,
+    "status": status,
+    "reason_code": reason,
+    "evidence": summary,
+    "evidence_items": items,
+}, ensure_ascii=False))
+PY
 }
+
 current_value() { sshd -T 2>/dev/null | awk '$1=="permitrootlogin"{print $2}'; }
 
 restore() {
@@ -45,9 +69,9 @@ restore() {
     fi
 }
 
-# 어떤 식으로 끝나든 실행: 필요하면 복구한 뒤 YAML 출력
+# 어떤 식으로 끝나든 실행: 필요하면 복구한 뒤 JSON 출력
 report() {
-    local code=$? after
+    local code=$? after status reason state item
     trap - EXIT ERR
     set +e
     if [ "$RESULT" != "성공" ]; then
@@ -55,27 +79,40 @@ report() {
         [ "$BACKUP_DONE" -eq 0 ] || restore
     fi
     after=$(current_value)
+    case "$after" in
+        no) state=양호 ;;
+        "") state=수동확인 ;;
+        *)  state=취약 ;;
+    esac
 
-    echo "---"
-    echo "check_id: U-01"
-    echo "action: fix"
-    echo "title: $(quote "root 계정 원격 접속 제한")"
-    echo "hostname: $(quote "$(uname -n)")"
-    echo "executed_at: $(quote "$(date +%Y-%m-%dT%H:%M:%S%:z)")"
-    echo "result: $RESULT"
-    echo "permit_root_login:"
-    echo "  before: $(quote "$BEFORE")"
-    echo "  after: $(quote "$after")"
-    if [ "$BACKUP_DONE" -eq 1 ]; then
-        echo "backup: $(quote "$BACKUP")"
+    if [ "$RESULT" = "성공" ]; then
+        if [ "$RELOADED" -eq 1 ]; then status=양호 reason=FIX_APPLIED
+        else status=수동확인 reason=SERVICE_NOT_RELOADED; fi
     else
-        echo "backup: null"
+        status=$state
+        # 조치에 실패했는데 설정값만 no 인 경우는 양호로 보지 않음
+        [ "$status" != 양호 ] || status=수동확인
+        if [ "$BACKUP_DONE" -eq 0 ]; then reason=FIX_ABORTED
+        elif [ "$RESTORED" = true ]; then reason=FIX_FAILED_RESTORED
+        else reason=FIX_FAILED_RESTORE_FAILED; fi
     fi
-    echo "restored: $RESTORED"
-    list changed_files ${CHANGED[@]+"${CHANGED[@]}"}
-    list messages ${MESSAGES[@]+"${MESSAGES[@]}"}
+    [ "$(id -u)" -eq 0 ] || reason=NOT_ROOT
+
+    cce_fact ssh.permit_root_login "sshd -T" "no" "${after:-확인 불가}" "$state"
+    cce_fact fix.before "sshd -T (조치 전)" "no" "${BEFORE:-확인 불가}" 정보
+    if [ "$BACKUP_DONE" -eq 1 ]; then
+        cce_fact fix.backup "$BACKUP" "백업 생성" "생성" 정보
+        cce_fact fix.restored "$BACKUP" "실패 시 복구" "$RESTORED" 정보
+    fi
+    for item in ${CHANGED[@]+"${CHANGED[@]}"}; do
+        cce_fact fix.changed_file "$item" "PermitRootLogin no" "수정 시도" 정보
+    done
+
+    local IFS=';'
+    cce_finish "$status" "$reason" "${MESSAGES[*]-}" || code=2
     exit "$code"
 }
+command -v python3 >/dev/null 2>&1 || { echo "python3 필요 (설정은 변경하지 않음)" >&2; exit 2; }
 trap report EXIT
 trap 'ERRLINE=$LINENO' ERR
 
@@ -122,6 +159,7 @@ if systemctl is-active --quiet sshd; then
 elif systemctl is-active --quiet ssh; then
     systemctl reload ssh
 else
+    RELOADED=0
     log "[주의] 실행 중인 ssh 서비스를 찾지 못함 (소켓 방식이면 다음 접속부터 적용)"
 fi
 
