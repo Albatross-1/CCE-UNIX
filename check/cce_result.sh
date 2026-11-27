@@ -1,4 +1,5 @@
 cce_facts=()
+cce_result_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return
 
 cce_normalize_result() {
     case "${1,,}" in
@@ -14,25 +15,6 @@ cce_fact() {
 
 cce_finish() {
     local filename=${0##*/}
-    python3 - "${filename%.sh}" "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}" <<'PY'
-import json
-import sys
-
-code, status, reason, summary, *values = sys.argv[1:]
-fields = ("key", "source", "expected", "observed", "result")
-width = len(fields)
-items = [
-    dict(zip(fields, values[i:i + width]))
-    for i in range(0, len(values), width)
-]
-
-print(json.dumps({
-    "schema_version": 1,
-    "code": code,
-    "status": status,
-    "reason_code": reason,
-    "evidence": summary,
-    "evidence_items": items,
-}, ensure_ascii=False))
-PY
+    LC_ALL=C.UTF-8 python3 -I "$cce_result_dir/cce_result.py" "${filename%.sh}" \
+        "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}"
 }
