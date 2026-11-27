@@ -1,18 +1,33 @@
 #!/usr/bin/env bash
 # U-01 root 계정 원격 접속 제한 - 점검 전용(Linux). 설정은 바꾸지 않음
+# 결과: YAML (표준 출력)
 # 종료 코드: 0=양호, 1=취약, 2=수동확인(또는 실행 오류)
 set -u
 export PATH="$PATH:/usr/sbin:/sbin"
 
-vuln=0
-manual=0
-good()  { echo "  [양호] $*"; }
-bad()   { echo "  [취약] $*"; vuln=1; }
-check() { echo "  [확인] $*"; manual=1; }
+# 상태 우선순위: 취약 > 수동확인 > 양호
+SERVICE=""
+declare -A STATE=([SSH]="양호" [Telnet]="양호")
+declare -A DETAIL=([SSH]="" [Telnet]="")
+
+# YAML 작은따옴표 문자열 ( ' 는 '' 로 바꿔야 함 )
+quote() { local q="'"; printf "'%s'" "${1//$q/$q$q}"; }
+
+add() { # add 상태 메시지
+    DETAIL[$SERVICE]+="      - status: $1"$'\n'
+    DETAIL[$SERVICE]+="        message: $(quote "$2")"$'\n'
+}
+good()  { add 양호 "$*"; }
+bad()   { add 취약 "$*"; STATE[$SERVICE]="취약"; }
+check() {
+    add 수동확인 "$*"
+    [ "${STATE[$SERVICE]}" = "취약" ] || STATE[$SERVICE]="수동확인"
+}
 
 [ "$(id -u)" -eq 0 ] || { echo "root 권한 필요: sudo bash $0" >&2; exit 2; }
 
-echo "== SSH =="
+# ---------- SSH ----------
+SERVICE=SSH
 if pgrep -x sshd >/dev/null 2>&1 ||
    systemctl is-active --quiet ssh.socket 2>/dev/null ||
    systemctl is-active --quiet sshd.socket 2>/dev/null; then
@@ -35,7 +50,8 @@ else
     good "SSH 서비스 미사용"
 fi
 
-echo "== Telnet =="
+# ---------- Telnet ----------
+SERVICE=Telnet
 if ! command -v ss >/dev/null 2>&1; then
     check "ss 명령이 없어 23번 포트 확인 불가"
 elif [ -z "$(ss -H -lnt 'sport = :23' 2>/dev/null)" ]; then
@@ -64,7 +80,26 @@ else
     fi
 fi
 
-echo "== 결과 =="
-if [ "$vuln" -eq 1 ]; then echo "U-01: 취약"; exit 1; fi
-if [ "$manual" -eq 1 ]; then echo "U-01: 수동확인"; exit 2; fi
-echo "U-01: 양호"
+# ---------- 결과 출력 ----------
+total="양호" code=0
+for s in SSH Telnet; do
+    case "${STATE[$s]}" in
+        취약) total="취약"; code=1 ;;
+        수동확인) [ "$code" -eq 1 ] || { total="수동확인"; code=2; } ;;
+    esac
+done
+
+echo "---"
+echo "check_id: U-01"
+echo "title: $(quote "root 계정 원격 접속 제한")"
+echo "hostname: $(quote "$(uname -n)")"
+echo "checked_at: $(quote "$(date +%Y-%m-%dT%H:%M:%S%:z)")"
+echo "result: $total"
+echo "items:"
+for s in SSH Telnet; do
+    echo "  - service: $s"
+    echo "    result: ${STATE[$s]}"
+    echo "    details:"
+    printf '%s' "${DETAIL[$s]}"
+done
+exit "$code"
