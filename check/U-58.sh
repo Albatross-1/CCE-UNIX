@@ -7,6 +7,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 readonly cce_title='불필요한 SNMP 서비스 구동 점검'
 
 cce_check() {
+    # 실행 및 자동 시작 상태와 SNMP 프로세스 또는 기본 포트의 리스너를 함께 조회한다.
     cce_network boot || return
     cce_service 'snmpd|snmptrapd|snmp|net-snmpd?|snmpdx' 'tcp|udp' '161|162' || return
 

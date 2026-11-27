@@ -6,10 +6,13 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net s
 
 readonly cce_title='안전한 SNMP 버전 사용'
 
+# v1/v2c 설정이나 Community String 규칙이 있으면 취약으로 기록한다.
+# 레거시 규칙이 없을 때는 SNMPv3 사용자 규칙을 확인한다.
 check_snmp_version() {
     local source
     local -A reported=()
     if (( ${#snmp_legacy[@]} || ${#snmp_community_sources[@]} )); then
+        # 같은 설정 위치가 여러 규칙에서 발견되어도 한 번만 기록한다.
         for source in "${snmp_legacy[@]}" "${snmp_community_sources[@]}"; do
             [[ ! ${reported[$source]+set} ]] || continue
             reported[$source]=1

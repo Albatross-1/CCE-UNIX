@@ -10,6 +10,8 @@ root_listed() {
     grep -Eq '^[[:space:]]*root[[:space:]]*(#.*)?$' -- "$1"
 }
 
+# 익명 계정의 root 사용 여부와 로컬 계정 허용 여부를 먼저 확인한다.
+# 반환값 0은 차단 확인, 1은 익명 계정이 root로 설정됨, 2는 수동 확인을 뜻한다.
 vsftpd_root_check() {
     local list pam service line file item sense apply word rc
     if ftp_yes anonymous_enable YES && [[ ${ftp_settings[ftp_username]-ftp} == root ]]; then
@@ -23,12 +25,14 @@ vsftpd_root_check() {
         root_listed "$list"
         rc=$?
         (( rc <= 1 )) || return 2
+        # 차단 목록에서는 root가 포함되면, 허용 목록에서는 빠져 있으면 차단된다.
         if { ftp_yes userlist_deny YES && (( rc == 0 )); } ||
             { ! ftp_yes userlist_deny YES && (( rc == 1 )); }; then
             root_source=$list
             return 0
         fi
     fi
+    # 사용자 목록에서 차단을 확인하지 못하면 PAM의 pam_listfile 규칙을 확인한다.
     service=${ftp_settings[pam_service_name]-ftp}
     [[ $service =~ ^[a-zA-Z0-9_-]+$ ]] || return 2
     pam=/etc/pam.d/$service
@@ -62,6 +66,7 @@ check_ftp_root() {
         rc=$?
         case $rc in 0) result=pass ;; 2) result=manual ;; esac
     else
+        # ProFTPD는 RootLogin 설정과 ftpusers 파일에 따른 차단 여부를 확인한다.
         local setting=${ftp_settings[rootlogin]-off} use_list=${ftp_settings[useftpusers]-on}
         if [[ ${setting,,} == off ]]; then
             result=pass

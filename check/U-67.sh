@@ -18,6 +18,7 @@ cce_check() {
         cce_manual log.permissions /var/log '로그 디렉터리 경로를 확인하지 못했습니다.'
         return
     }
+    # 파일과 링크의 경로·종류·소유자·권한을 NUL 문자로 구분해 파일명을 보존한다.
     exec {fd}< <(find -P "$directory" \( -type f -o -type l \) -printf '%p\0%y\0%U\0%m\0' 2>/dev/null)
     pid=$!
     while IFS= read -r -d '' path <&"$fd" &&
@@ -25,6 +26,7 @@ cce_check() {
           IFS= read -r -d '' uid <&"$fd" &&
           IFS= read -r -d '' mode <&"$fd"; do
         if [[ $kind == l ]]; then
+            # 파일 링크는 대상의 권한을 검사한다. 범위 밖 디렉터리 링크는 수동 확인으로 센다.
             if [[ -d $path ]]; then
                 resolved=$(readlink -f -- "$path")
                 if [[ $resolved != "$directory" && $resolved != "$directory"/* ]]; then
@@ -45,12 +47,14 @@ cce_check() {
         count=$((count+1))
         if ! cce_mode_ok "$uid" "$mode" 644; then
             violations=$((violations+1))
+            # 상세 근거는 처음 20건까지 남기고 전체 위반 건수는 계속 집계한다.
             if (( violations <= 20 )); then
                 cce_record log.file "$path" "$expected" "uid=$uid, 권한=$mode" fail
             fi
         fi
     done
     exec {fd}<&-
+    # 일부 파일만 읽은 경우에도 find의 종료 코드를 확인한다.
     if ! wait "$pid"; then
         cce_manual log.access "$directory" '로그 파일을 모두 조회하지 못했습니다.'
     fi

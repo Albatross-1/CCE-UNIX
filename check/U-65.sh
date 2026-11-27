@@ -8,6 +8,7 @@ readonly cce_title='NTP 및 시각 동기화 설정'
 
 readonly cce_usage='[--approved-source SOURCE ...]'
 
+# 실행 중인 데몬의 상태 명령으로 현재 선택된 동기화 피어를 찾는다.
 ntp_source() {
     local daemon=$1 data track
     ntp_address= ntp_name=
@@ -35,6 +36,7 @@ ntp_source() {
     esac
 }
 
+# IP 표기를 통일하고 호스트명은 대소문자와 끝의 점을 무시해 승인 목록과 대조한다.
 ntp_approved() {
     local requested key name=${ntp_name%.}
     for requested in "${approved[@]}"; do
@@ -78,6 +80,7 @@ cce_check() {
             systemd-timesyncd.service) services[timesyncd]=1 ;;
         esac
     done <<< "$output"
+    # 동기화 데몬이 없거나 여러 종류가 활성화되어 있으면 취약으로 기록한다.
     if (( ${#services[@]} != 1 )); then
         cce_record ntp.service systemctl '활성 시각 동기화 서비스 1개' "활성 서비스 ${#services[@]}개" fail
         return
@@ -88,6 +91,7 @@ cce_check() {
             return
         fi
     done
+    # 실제 동기화에 쓸 네트워크 피어인지 확인한다. 로컬 및 멀티캐스트 주소는 제외한다.
     if ! peer_key=$(cce_ip_key "$ntp_address") || cce_loopback "$ntp_address" ||
         [[ $peer_key == 0.0.0.0 || $peer_key == 00000000000000000000000000000000 || $peer_key == ff* ]]; then
         cce_record ntp.source "$service" '실제 동기화 중인 NTP 서버 또는 피어' '동기화된 네트워크 피어 없음' fail
@@ -101,6 +105,7 @@ cce_check() {
         fi
     fi
     cce_record ntp.source "$service" '실제 동기화 중인 NTP 서버 또는 피어' "$ntp_address" pass
+    # 승인 목록이 없으면 발견한 피어를 기록하고 승인 여부는 수동 확인한다.
     if (( ${#approved[@]} == 0 )); then
         cce_manual ntp.approval '--approved-source' '승인된 NTP 서버 목록이 필요합니다.' ntp_approval_required
         return

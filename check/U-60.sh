@@ -6,10 +6,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net s
 
 readonly cce_title='SNMP Community String 복잡성 설정'
 
+# Community String과 SNMPv3 암호의 복잡도를 확인하고 결과에는 충족 여부만 남긴다.
 snmp_secret_strength() {
     local key=$1 source=$2 value=$3 result=fail observed='복잡도 미충족'
     local LC_ALL=C len=0 index byte
-    # UTF-8 continuation bytes belong to the preceding character.
+    # UTF-8의 연속 바이트를 제외해 암호 길이를 문자 수로 센다.
     for ((index=0; index<${#value}; index++)); do
         byte=${value:index:1}
         if [[ $byte < $'\x80' || $byte > $'\xbf' ]]; then len=$((len+1)); fi
@@ -36,6 +37,7 @@ check_snmp_complexity() {
             cce_record snmp.passphrase "$source" 'SNMPv3 인증 적용' '인증 없는 접근 허용' fail
             continue
         fi
+        # 사용자와 일치하는 createUser 설정에서 인증 암호와 암호화 암호를 찾는다.
         count=0
         matching=0
         for item in "${!snmp_creators[@]}"; do
@@ -44,6 +46,7 @@ check_snmp_complexity() {
                 matching=$item
             fi
         done
+        # 원본 암호 설정을 하나로 확인할 수 없거나 키만 있으면 수동 확인으로 남긴다.
         if (( count != 1 )) || [[ ${snmp_keys[matching]} == true ]]; then
             cce_manual snmp.passphrase "$source" 'SNMPv3 원본 인증 암호의 복잡도는 등록 근거에서 수동 확인해야 합니다.'
             continue

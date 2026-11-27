@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net i
 
 readonly cce_title='로그인 시 경고 메시지 설정'
 
+# 운영체제나 제품 정보 노출을 먼저 검사한다. 노출 없이 경고가 있으면 양호다.
 banner_record() {
     local service=$1 source=$2 message=${3,,} result=fail observed='접근 제한 경고 문구 미확인'
     local warning='unauthori[sz]ed|authori[sz]ed[[:space:]]+(users?|personnel|access|use)|(access|use)[[:space:]]+(is[[:space:]]+)?(restricted|prohibited)|(access|activit(y|ies)|use)[[:space:]]+(may be|are|is)[[:space:]]+(monitored|recorded|logged)|(무단|비인가)[[:space:]]*(접근|접속|사용|이용)|인가된[[:space:]]*사용자|접근[[:space:]]*금지|접속.{0,12}(기록|감시)'
@@ -53,6 +54,7 @@ banner_pids() {
     done
 }
 
+# Include와 Match 블록에 적힌 배너 파일도 후보에 포함한다.
 ssh_banner_files() {
     local file=$1 depth=$2 line token child directive
     local -a children
@@ -78,6 +80,7 @@ ssh_banner_files() {
     done < "$file"
 }
 
+# 리스너의 실행 인자로 설정 파일과 옵션을 찾아 sshd -T에 적용한다.
 ssh_banner_instance() {
     local pid=$1 title='^sshd: (.*) \[listener\]' value config effective ssh_output
     local -a flags=()
@@ -117,6 +120,7 @@ check_ssh_banner() {
     banner_unused ssh && return
     local entry unit
     banner_pids sshd
+    # ssh.socket 등 소켓만 활성 상태라면 기본 설정으로 조회를 시도한다.
     if (( ${#banner_entries[@]} == 0 )); then
         for unit in "${service_active[@]}"; do
             if [[ $unit == *.socket ]]; then
@@ -133,6 +137,7 @@ check_ssh_banner() {
     done
 }
 
+# telnetd의 실행 옵션에서 배너 경로를 찾고, 지정이 없으면 /etc/issue.net을 확인한다.
 check_telnet_banner() {
     local names='telnet|telnetd|in\.telnetd|inetutils-telnetd'
     cce_service "$names" tcp 23 || return
@@ -168,6 +173,7 @@ check_telnet_banner() {
     for path in "${!paths[@]}"; do banner_file telnet "$path"; done
 }
 
+# vsftpd의 배너 파일·문구 또는 ProFTPD의 DisplayLogin 설정을 읽는다.
 check_ftp_banner_instance() {
     local file
     if [[ $ftp_name == vsftpd ]]; then
@@ -193,6 +199,7 @@ check_ftp_banner() {
     ftp_each displaylogin check_ftp_banner_instance
 }
 
+# Postfix 기본 배너와 master.cf의 서비스별 재정의 값을 모두 확인한다.
 postfix_warning() {
     local output line
     output=$(cce_cmd postconf "$@" -h -x smtpd_banner) || return 1
@@ -205,6 +212,7 @@ postfix_warning() {
     done <<< "$output"
 }
 
+# 활성 유닛이나 리스너에서 메일 데몬을 찾아 데몬별로 배너를 조회한다.
 check_smtp_banner() {
     cce_service 'postfix|smtp|smtpd|sendmail|exim|exim4' tcp '25|465|587' || return
     banner_unused smtp && return
@@ -282,6 +290,7 @@ check_dns_banner() {
     local -a sockets=()
     local -A checked=()
     local version='^[[:space:]]*version[[:space:]]+"([^"]*)"[[:space:]]*;'
+    # 로컬 이름 조회에 쓰는 systemd-resolved의 루프백 리스너는 제외한다.
     for line in "${service_sockets[@]}"; do
         cce_socket "$line" || continue
         if cce_loopback "$socket_address" && [[ $socket_processes == *'"systemd-resolve",pid='* ]]; then
@@ -302,6 +311,7 @@ check_dns_banner() {
         if (( ${#cce_pids[@]} == 0 )); then cce_manual banner.dns ss 'BIND 이외의 DNS 리스너를 수동 확인해야 합니다.'; fi
     done
     for entry in "${banner_entries[@]}"; do
+        # 실행 인자에서 BIND 설정을 찾고 chroot는 수동 확인으로 남긴다.
         if ! cce_proc_args "${entry#*:}" || ! cce_options -t "${cce_args[@]:1}" ||
             (( ${#cce_values[@]} )) || ! cce_options -c "${cce_args[@]:1}" ||
             (( ${#cce_values[@]} > 1 )) ||
@@ -323,6 +333,7 @@ check_dns_banner() {
     done
 }
 
+# 콘솔 파일과 사용 중인 서비스의 배너를 차례로 확인한다.
 cce_check() {
     cce_network || return
     banner_file console /etc/issue

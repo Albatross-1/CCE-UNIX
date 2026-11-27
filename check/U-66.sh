@@ -9,6 +9,7 @@ readonly cce_title='정책에 따른 시스템 로깅 설정'
 readonly cce_usage='[--policy FILE]'
 readonly selector_pattern='^([a-zA-Z_0-9*,]+\.([!=]*[a-zA-Z_0-9]+|\*))([;][a-zA-Z_0-9*,]+\.([!=]*[a-zA-Z_0-9]+|\*))*$'
 
+# 설정을 읽기 전에 따옴표 밖의 주석과 빈 줄을 제거한다.
 logging_text() {
     cce_check_file "$1" || return 1
     awk '
@@ -41,6 +42,7 @@ logging_route() {
     esac
 }
 
+# journal persistent는 영구 저널 요구로, 나머지 행은 rsyslog 규칙으로 읽는다.
 read_logging_policy() {
     local path=$1 contents line
     contents=$(logging_text "$path") || return 1
@@ -75,6 +77,7 @@ logging_include() {
     [[ $mode == optional || ${#cce_paths[@]} -gt 0 ]]
 }
 
+# Include 파일을 따라가며 정책과 직접 대조할 수 있는 단순 로깅 규칙을 모은다.
 read_rsyslog_rules() {
     local path=$1 depth=$2 contents line pending= lower pattern child
     local -a children
@@ -119,6 +122,7 @@ read_rsyslog_rules() {
     [[ -z $pending ]]
 }
 
+# 디스크에 저장된 저널에서 현재 부팅의 실제 기록을 찾는다.
 inspect_journal() {
     local id path entries
     if ! cce_cmd systemctl is-active --quiet systemd-journald.service; then
@@ -140,6 +144,7 @@ inspect_journal() {
     fi
 }
 
+# 실행 중인 rsyslogd의 인자에서 읽을 설정 파일을 찾고 승인 정책과 대조한다.
 inspect_rsyslog() {
     local properties pid state field value config elapsed started now rule target metadata size mtime durable=$journal
     local -A active_rules=()
@@ -163,6 +168,7 @@ inspect_rsyslog() {
         cce_manual logging.configuration rsyslog '실행 설정의 규칙이나 include를 해석하지 못했습니다.'
         return
     fi
+    # 로컬 로그는 데몬이 시작한 뒤에도 갱신된 기록이 있어야 한다.
     elapsed=$(cce_cmd ps -o etimes= -p "$pid")
     elapsed=${elapsed//[[:space:]]/}
     if [[ ! $elapsed =~ ^[0-9]+$ ]] || ! now=$(date +%s); then
@@ -208,6 +214,7 @@ cce_check() {
         2:--policy) policy=$2 ;;
         *) cce_manual check arguments '사용법: --policy FILE' invalid_arguments; return ;;
     esac
+    # 조직마다 기록할 이벤트와 저장 위치가 다르므로 승인 정책을 입력받는다.
     if [[ -z $policy ]]; then
         cce_manual logging.policy '--policy' '조직의 로깅 규칙과 저장 목적지를 입력해야 합니다.' logging_policy_review_required
         return

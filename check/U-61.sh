@@ -8,6 +8,7 @@ readonly cce_title='SNMP Access Control 설정'
 
 check_snmp_access() {
     local index result observed
+    # Community String 규칙은 특정 IP나 네트워크 등으로 출발지를 제한해야 한다.
     for index in "${!snmp_hosts[@]}"; do
         result=fail
         observed='출발지 제한 미확인'
@@ -17,6 +18,7 @@ check_snmp_access() {
         fi
         cce_record snmp.source "${snmp_community_sources[index]}" '특정 호스트 또는 네트워크에서만 접근' "$observed" "$result"
     done
+    # SNMPv3는 사용자별로 인증이 요구되는 보안 수준인지 확인한다.
     for index in "${!snmp_users[@]}"; do
         result=fail
         [[ ${snmp_levels[index]} != auth && ${snmp_levels[index]} != priv ]] || result=pass
@@ -28,6 +30,7 @@ check_snmp_access() {
 }
 
 cce_check() {
+    # 실제 리스너가 사용하는 SNMP 설정을 읽은 뒤 출발지와 사용자 정책을 판정한다.
     snmp_each check_snmp_access
 }
 

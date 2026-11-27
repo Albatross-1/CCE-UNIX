@@ -8,6 +8,7 @@ readonly cce_title='주기적 보안 패치 및 벤더 권고사항 적용'
 
 readonly cce_usage='[--policy FILE]'
 
+# os-release에서 현재 배포판 ID와 버전을 추출한다.
 read_os_release() {
     local row key value
     os_path=/etc/os-release
@@ -24,6 +25,7 @@ read_os_release() {
     [[ -n $os_id && -n $os_version ]]
 }
 
+# --policy로 받은 JSON에서 승인 기록 한 건과 필수 값의 형식을 확인한다.
 read_patch_policy() {
     cce_check_file "$1" || return 1
     jq -ers '
@@ -54,6 +56,7 @@ cce_check() {
         cce_manual patch.os 'os-release, uname -r' '배포판과 커널을 확인하지 못했습니다.'
         return
     fi
+    # 정책 파일이 없으면 현재 서버 정보만 기록하고 패치 이력은 수동 확인한다.
     if [[ -z $policy ]]; then
         cce_record patch.os "$os_path" '배포판 ID와 버전 확인' "$os_id $os_version" pass
         cce_record patch.kernel 'uname -r' '실행 중인 커널 확인' "$kernel" pass
@@ -76,6 +79,7 @@ cce_check() {
         return
     fi
     age=$(( ($(date -ud "$today" +%s) - review_day) / 86400 ))
+    # 현재 OS와 커널을 기록과 대조하고 지원 기간, 검토 주기, 권고사항 적용을 따로 판정한다.
     result=fail; [[ "$os_id $os_version" != "$reference_id $reference_version" ]] || result=pass
     cce_record patch.os "$os_path" "$reference_id $reference_version" "$os_id $os_version" "$result"
     result=fail; [[ $kernel != "$reference_kernel" ]] || result=pass
