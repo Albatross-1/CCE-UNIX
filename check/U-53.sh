@@ -1,63 +1,62 @@
 #!/usr/bin/env bash
-# KISA 2026 U-53. Ubuntu/Rocky의 단일 vsftpd 서비스와 로컬 TCP 21번을 점검합니다.
-set -euo pipefail
+set -uo pipefail
 
-# 배너에 사용하기로 한 안내 문구가 다르면 이 값에 반영합니다.
-readonly APPROVED_GREETING='220 Authorized access only.'
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
+source "${SCRIPT_DIR}/../lib/os_lib.sh"
 
-report() {
-    printf 'U-53\t%s\n' "$1"
+readonly ITEM_CODE="U-53"
+readonly ITEM_TITLE="FTP 서비스 정보 노출 제한"
+readonly ACTION_TAG="승인요청"
+readonly IMPACT="배너 문구 변경 후 FTP 서비스 reload 가 필요해 관리자 승인이 필요함"
+readonly SEVERITY="하"
+
+CHECK_DETAIL=""
+
+do_check() {
+    local checked="false" offenders=()
+
+    local vsftpd_conf="/etc/vsftpd.conf"
+    [ -r "$vsftpd_conf" ] || vsftpd_conf="/etc/vsftpd/vsftpd.conf"
+    if [ -r "$vsftpd_conf" ]; then
+        checked="true"
+        local banner_line banner_value
+        banner_line="$(grep -E '^[[:space:]]*(ftpd_banner|banner_file)[[:space:]]*=' "$vsftpd_conf" 2>/dev/null | tail -n1)"
+        if [ -z "$banner_line" ]; then
+            offenders+=("${vsftpd_conf}(ftpd_banner 미설정, 기본 배너 사용)")
+        else
+            banner_value="${banner_line#*=}"
+            if printf '%s' "$banner_value" | grep -Eqi '(vsftpd|proftpd|pure-?ftpd|[0-9]+\.[0-9]+([.][0-9]+)?)'; then
+                offenders+=("${vsftpd_conf}(제품명 또는 버전 문자열 노출)")
+            fi
+        fi
+    fi
+
+    if [ -r /etc/proftpd/proftpd.conf ]; then
+        checked="true"
+        local val
+        val="$(grep -Ei '^[[:space:]]*ServerIdent[[:space:]]' /etc/proftpd/proftpd.conf 2>/dev/null | tail -n1 | awk '{print tolower($2)}')"
+        [ "$val" = "off" ] || offenders+=("/etc/proftpd/proftpd.conf(ServerIdent off 미설정)")
+    fi
+
+    if [ "$checked" = "false" ]; then
+        CHECK_DETAIL="FTP 서비스(vsftpd/proftpd)가 설치되어 있지 않아 해당 없음(양호)."
+        return "$KISA_EXIT_GOOD"
+    fi
+
+    if [ "${#offenders[@]}" -gt 0 ]; then
+        CHECK_DETAIL="배너에 버전 정보가 노출될 수 있는 설정 발견: $(IFS='; '; echo "${offenders[*]}")"
+        return "$KISA_EXIT_VULN"
+    fi
+
+    CHECK_DETAIL="설치된 FTP 서비스의 배너에 버전 정보 노출 설정이 없음."
+    return "$KISA_EXIT_GOOD"
 }
 
-unverified() {
-    printf 'U-53\t미확인\t%s\n' "$1" >&2
-    exit 1
-}
+verify_and_get_status do_check
 
-(( EUID == 0 )) || unverified 'sudo bash U-53.sh로 실행하세요.'
-
-unit=$(systemctl show vsftpd.service -p LoadState -p ActiveState -p UnitFileState) ||
-    unverified 'vsftpd 서비스 상태를 조회하지 못했습니다.'
-
-listeners=$(ss -H -ltnp | awk '$4 ~ /:(21|990)$/ || /"(vsftpd|proftpd|pure-ftpd)(-[[:alnum:]_-]+)?"/') ||
-    unverified 'TCP 리스너를 조회하지 못했습니다.'
-
-if [[ -z "$listeners" ]] && grep -Fxq 'ActiveState=inactive' <<<"$unit" &&
-    grep -Eqx 'LoadState=not-found|UnitFileState=(disabled|masked|masked-runtime)' <<<"$unit"; then
-    report '양호'
-    exit 0
+if [ "$KISA_DUAL_MISMATCH" = "true" ]; then
+    CHECK_DETAIL="이중 검증 결과가 일치하지 않아 신뢰할 수 있는 판정을 내릴 수 없음. 재점검 필요."
 fi
 
-grep -Fxq 'ActiveState=active' <<<"$unit" ||
-    unverified 'vsftpd의 가동 상태와 FTP 리스너를 직접 확인하세요.'
-[[ "$listeners" != *$'\n'* && "$listeners" == *'"vsftpd"'* ]] ||
-    unverified '단일 vsftpd 리스너를 찾지 못했습니다.'
-
-read -r _ _ _ local_address _ <<<"$listeners"
-case "$local_address" in
-    127.0.0.1:21|0.0.0.0:21)
-        loopback=127.0.0.1
-        ;;
-    '[::1]:21'|'[::]:21'|'*:21')
-        loopback=::1
-        ;;
-    *)
-        unverified '로컬에서 접근 가능한 TCP 21번에 vsftpd가 바인딩되어 있는지 확인하세요.'
-        ;;
-esac
-
-# 로그인 전 첫 응답 한 줄을 읽습니다.
-greeting=$(timeout 3 bash -c '
-    IFS= read -r -n 513 line <"/dev/tcp/$1/21" && printf "%s" "$line"
-' _ "$loopback") || unverified 'FTP 배너를 읽지 못했습니다.'
-(( ${#greeting} < 513 )) || unverified 'FTP 배너가 조회 길이 제한을 넘었습니다.'
-greeting=${greeting%$'\r'}
-[[ "$greeting" == '220 '* ]] || unverified '한 줄짜리 FTP 220 응답을 확인하지 못했습니다.'
-
-if [[ "${greeting,,}" == *vsftpd* ]]; then
-    report '취약'
-elif [[ "$greeting" == "$APPROVED_GREETING" ]]; then
-    report '양호'
-else
-    unverified '승인 문구와 다른 배너입니다. 응답의 노출 정보를 직접 확인하세요.'
-fi
+print_json_result "$ITEM_CODE" "$ITEM_TITLE" "$KISA_STATUS" "점검" \
+    "$CHECK_DETAIL" "$ACTION_TAG" "$IMPACT" "$SEVERITY"
