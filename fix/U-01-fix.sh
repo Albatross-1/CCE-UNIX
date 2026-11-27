@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
+# /U-01.fix
 # U-01 조치(SSH): PermitRootLogin no 적용. 실패하면 원래 설정으로 복구
-# 결과: JSON 한 줄 (표준 출력) / 종료 코드: 0=성공, 그 외=실패
+# 결과: JSON 한 줄 (표준 출력, status/result 는 pass|fail) / 종료 코드: 0=조치 성공, 그 외=실패
 # code 는 파일 이름에서 가져오므로 fix/U-01.sh 로 저장
 set -euo pipefail
 export PATH="$PATH:/usr/sbin:/sbin"
@@ -25,15 +26,22 @@ die() { log "[중단] $*"; exit 1; }
 # ---------- 출력 함수 ----------
 cce_facts=()
 
+cce_normalize_result() {
+    case "${1,,}" in
+        pass|met) printf '%s\n' pass ;;
+        *) printf '%s\n' fail ;;
+    esac
+}
+
 cce_fact() {
     (( $# == 5 )) || return 2
-    cce_facts+=("$@")
+    cce_facts+=("$1" "$2" "$3" "$4" "$(cce_normalize_result "$5")")
 }
 
 cce_finish() {
     local filename=${0##*/}
     # -I: 현재 폴더의 json.py 등을 불러오지 않음 / C.UTF-8: 한글 출력 보장
-    LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$1" "$2" "$3" "${cce_facts[@]}" <<'PY'
+    LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}" <<'PY'
 import json
 import sys
 
@@ -71,7 +79,8 @@ restore() {
 
 # 어떤 식으로 끝나든 실행: 필요하면 복구한 뒤 JSON 출력
 report() {
-    local code=$? after status reason state item
+    local code=$? after status=fail reason state=fail item
+    local before_result=fail restore_result=fail change_result=fail
     trap - EXIT ERR
     set +e
     if [ "$RESULT" != "성공" ]; then
@@ -79,33 +88,32 @@ report() {
         [ "$BACKUP_DONE" -eq 0 ] || restore
     fi
     after=$(current_value)
-    case "$after" in
-        no) state=양호 ;;
-        "") state=수동확인 ;;
-        *)  state=취약 ;;
-    esac
+    [ "$after" != "no" ] || state=pass
 
+    # 조치 성공 + 서비스 반영까지 확인된 경우만 pass
     if [ "$RESULT" = "성공" ]; then
-        if [ "$RELOADED" -eq 1 ]; then status=양호 reason=FIX_APPLIED
-        else status=수동확인 reason=SERVICE_NOT_RELOADED; fi
+        change_result=pass
+        if [ "$RELOADED" -eq 1 ]; then status=pass reason=FIX_APPLIED
+        else reason=SERVICE_NOT_RELOADED; fi
     else
-        status=$state
-        # 조치에 실패했는데 설정값만 no 인 경우는 양호로 보지 않음
-        [ "$status" != 양호 ] || status=수동확인
         if [ "$BACKUP_DONE" -eq 0 ]; then reason=FIX_ABORTED
         elif [ "$RESTORED" = true ]; then reason=FIX_FAILED_RESTORED
         else reason=FIX_FAILED_RESTORE_FAILED; fi
     fi
     [ "$(id -u)" -eq 0 ] || reason=NOT_ROOT
 
+    [ "$BEFORE" != "no" ] || before_result=pass
+    # 복구가 필요 없었거나 복구에 성공하면 pass
+    if [ "$RESULT" = "성공" ] || [ "$RESTORED" = true ]; then restore_result=pass; fi
+
     cce_fact ssh.permit_root_login "sshd -T" "no" "${after:-확인 불가}" "$state"
-    cce_fact fix.before "sshd -T (조치 전)" "no" "${BEFORE:-확인 불가}" 정보
+    cce_fact fix.before "sshd -T (조치 전)" "no" "${BEFORE:-확인 불가}" "$before_result"
     if [ "$BACKUP_DONE" -eq 1 ]; then
-        cce_fact fix.backup "$BACKUP" "백업 생성" "생성" 정보
-        cce_fact fix.restored "$BACKUP" "실패 시 복구" "$RESTORED" 정보
+        cce_fact fix.backup "$BACKUP" "백업 생성" "생성" pass
+        cce_fact fix.restored "$BACKUP" "실패 시 복구" "$RESTORED" "$restore_result"
     fi
     for item in ${CHANGED[@]+"${CHANGED[@]}"}; do
-        cce_fact fix.changed_file "$item" "PermitRootLogin no" "수정 시도" 정보
+        cce_fact fix.changed_file "$item" "PermitRootLogin no" "수정 시도" "$change_result"
     done
 
     local IFS=';'

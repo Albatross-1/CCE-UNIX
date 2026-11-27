@@ -5,8 +5,8 @@
 #       sudo bash U-02-fix.sh --defer        (비밀번호를 지금 바꾸지 않고 chage -d 0 으로 변경 강제)
 #       sudo bash U-02-fix.sh --config-only  (정책 설정 -> 재점검, 계정은 변경하지 않음)
 # 같은 폴더에 점검 파일 U-02.sh 필요 (재점검 결과는 파일로 저장하지 않음)
-# 결과: JSON 한 줄 (표준 출력)
-# 종료 코드: 0=성공하고 재점검 양호, 그 외=실패 또는 남은 항목 있음
+# 결과: JSON 한 줄 (표준 출력, status/result 는 pass|fail)
+# 종료 코드: 0=성공하고 재점검 pass, 그 외=실패 또는 남은 항목 있음
 set -euo pipefail
 export PATH="$PATH:/usr/sbin:/sbin"
 ETC=${ETC_DIR:-/etc}
@@ -32,16 +32,23 @@ die() { log "[중단] $*"; exit 1; }
 # ---------- 출력 함수 ----------
 cce_facts=()
 
+cce_normalize_result() {
+    case "${1,,}" in
+        pass|met) printf '%s\n' pass ;;
+        *) printf '%s\n' fail ;;
+    esac
+}
+
 cce_fact() {
     (( $# == 5 )) || return 2
-    cce_facts+=("$@")
+    cce_facts+=("$1" "$2" "$3" "$4" "$(cce_normalize_result "$5")")
 }
 
 cce_finish() {
     local filename=${0##*/}
     filename=${filename%-fix.sh} # U-02-fix.sh 도 code 는 U-02
     # -I: 현재 폴더의 json.py 등을 불러오지 않음 / C.UTF-8: 한글 출력 보장
-    LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$1" "$2" "$3" "${cce_facts[@]}" <<'PY'
+    LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}" <<'PY'
 import json
 import sys
 
@@ -77,37 +84,41 @@ restore() {
 
 # 어떤 식으로 끝나든 실행: 필요하면 복구한 뒤 JSON 출력
 report() {
-    local code=$? status reason item config=취약
+    local code=$? status=fail reason item
+    local config_result=fail restore_result=fail
     trap - EXIT
     set +e
     if [ "$RESULT" != "성공" ] && [ "$BACKUP_DONE" -eq 1 ]; then restore; fi
-    [ "$RESULT" != "성공" ] || config=양호
+    [ "$RESULT" != "성공" ] || config_result=pass
+    # 복구가 필요 없었거나 복구에 성공하면 pass
+    if [ "$RESULT" = "성공" ] || [ "$RESTORED" = true ]; then restore_result=pass; fi
 
+    # 설정 성공 + 재점검 pass 인 경우만 전체 pass
     if [ "$RESULT" != "성공" ]; then
-        status=수동확인
         if [ "$(id -u)" -ne 0 ]; then reason=NOT_ROOT
         elif [ "$BACKUP_DONE" -eq 0 ]; then reason=FIX_ABORTED
         elif [ "$RESTORED" = true ]; then reason=FIX_FAILED_RESTORED
         else reason=FIX_FAILED_RESTORE_FAILED; fi
     elif [ -z "$RECHECK" ]; then
-        status=수동확인 reason=RECHECK_FAILED
+        reason=RECHECK_FAILED
+    elif [ "$RECHECK" = pass ]; then
+        status=pass reason=FIX_APPLIED
     else
-        status=$RECHECK
-        if [ "$RECHECK" = 양호 ]; then reason=FIX_APPLIED
-        else reason=FIX_APPLIED_ITEMS_REMAINING; fi
+        reason=FIX_APPLIED_ITEMS_REMAINING
     fi
 
     cce_fact fix.config "pwquality.conf, pwhistory.conf, login.defs, authselect" \
-        "정책 설정 성공" "$RESULT" "$config"
+        "정책 설정 성공" "$RESULT" "$config_result"
     if [ "$BACKUP_DONE" -gt 0 ]; then
-        cce_fact fix.backup "$BACKUP" "백업 생성" "생성" 정보
-        cce_fact fix.restored "$BACKUP" "설정 실패 시 복구" "$RESTORED" 정보
+        cce_fact fix.backup "$BACKUP" "백업 생성" "생성" pass
+        cce_fact fix.restored "$BACKUP" "설정 실패 시 복구" "$RESTORED" "$restore_result"
     fi
     for item in ${CHANGED[@]+"${CHANGED[@]}"}; do
-        cce_fact fix.change "${item%%:*}" "기준 적용" "${item#*: }" 정보
+        # 설정 실패 시의 변경 항목은 복구 대상이므로 fail
+        cce_fact fix.change "${item%%:*}" "기준 적용" "${item#*: }" "$config_result"
     done
     if [ -n "$RECHECK" ]; then
-        cce_fact fix.recheck "U-02.sh" "양호" "$RECHECK" "$RECHECK"
+        cce_fact fix.recheck "U-02.sh" "pass" "$RECHECK" "$RECHECK"
     fi
 
     local IFS=';'
@@ -279,6 +290,8 @@ d = json.load(sys.stdin)
 print(d["status"])
 print(d["evidence"])') || die "재점검 결과를 읽지 못함"
 RECHECK=${parsed%%$'\n'*}
+# 이전 양식(양호)의 U-02.sh 도 인식
+case "$RECHECK" in pass|met|양호) RECHECK=pass ;; *) RECHECK=fail ;; esac
 # 남은 항목이 있으면 최종 JSON 의 evidence 에 함께 기록
-[ "$RECHECK" = 양호 ] || log "[재점검] ${parsed#*$'\n'}"
+[ "$RECHECK" = pass ] || log "[재점검] ${parsed#*$'\n'}"
 exit "$rc"

@@ -2,8 +2,9 @@
 # /U-02.sh
 # U-02 비밀번호 관리정책 설정 - 점검 전용(Linux). 설정은 바꾸지 않음
 # 기준: 영문 대/소문자·숫자·특수문자 포함 8자 이상, 최소 1일, 최대 90일, 이전 비밀번호 4개 이상 기억
-# 결과: JSON 한 줄 (표준 출력). code 는 파일 이름에서 가져오므로 U-02.sh 로 저장
+# 결과: JSON 한 줄 (표준 출력, status/result 는 pass|fail). code 는 파일 이름에서 가져오므로 U-02.sh 로 저장
 # 종료 코드: 0=양호, 1=취약, 2=수동확인(또는 실행 오류)
+# 수동확인은 JSON 에서 fail 이며 reason_code 로 구분
 set -u
 export PATH="$PATH:/usr/sbin:/sbin"
 ETC=${ETC_DIR:-/etc}
@@ -16,15 +17,22 @@ REMEMBER=4
 # ---------- 출력 함수 ----------
 cce_facts=()
 
+cce_normalize_result() {
+    case "${1,,}" in
+        pass|met) printf '%s\n' pass ;;
+        *) printf '%s\n' fail ;;
+    esac
+}
+
 cce_fact() {
     (( $# == 5 )) || return 2
-    cce_facts+=("$@")
+    cce_facts+=("$1" "$2" "$3" "$4" "$(cce_normalize_result "$5")")
 }
 
 cce_finish() {
     local filename=${0##*/}
     # -I: 현재 폴더의 json.py 등을 불러오지 않음 / C.UTF-8: 한글 출력 보장
-    LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$1" "$2" "$3" "${cce_facts[@]}" <<'PY'
+    LC_ALL=C.UTF-8 python3 -I - "${filename%.sh}" "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}" <<'PY'
 import json
 import sys
 
@@ -51,12 +59,13 @@ PY
 vuln=()
 manual=()
 
-# record key source expected observed result
+# record key source expected observed result(pass|fail|manual)
+# manual 은 출력 시 fail 이 되지만, 내부 집계에서는 따로 셈
 record() {
     cce_fact "$@"
     case "$5" in
-        취약)     vuln+=("$1=$4") ;;
-        수동확인) manual+=("$1=$4") ;;
+        fail)   vuln+=("$1=$4") ;;
+        manual) manual+=("$1=$4") ;;
     esac
 }
 
@@ -106,47 +115,48 @@ pam_arg() { # pam_arg "줄" 키
 check_module() { # check_module 키접두어 파일 모듈 "모듈줄" "unix줄"
     local key=$1 src=$2 mod=$3 line=$4 unix=$5 no type control rest
     if [ -z "$line" ]; then
-        record "$key.module" "$src" "$mod 적용" "password 스택에 없음" 취약
+        record "$key.module" "$src" "$mod 적용" "password 스택에 없음" fail
         return 1
     fi
     read -r no type control rest <<<"$line"
     case "$control" in
-        required|requisite) record "$key.control" "$src" "required 또는 requisite" "$control" 양호 ;;
-        \[*) record "$key.control" "$src" "required 또는 requisite" "대괄호 형식" 수동확인 ;;
-        *)   record "$key.control" "$src" "required 또는 requisite" "$control" 취약 ;;
+        required|requisite) record "$key.control" "$src" "required 또는 requisite" "$control" pass ;;
+        \[*) record "$key.control" "$src" "required 또는 requisite" "대괄호 형식" manual ;;
+        *)   record "$key.control" "$src" "required 또는 requisite" "$control" fail ;;
     esac
     if [ -z "$unix" ]; then
-        record "$key.order" "$src" "pam_unix.so 위" "pam_unix.so 줄 없음" 수동확인
+        record "$key.order" "$src" "pam_unix.so 위" "pam_unix.so 줄 없음" manual
     elif [ "$no" -lt "${unix%% *}" ]; then
-        record "$key.order" "$src" "pam_unix.so 위" "위" 양호
+        record "$key.order" "$src" "pam_unix.so 위" "위" pass
     else
-        record "$key.order" "$src" "pam_unix.so 위" "아래" 취약
+        record "$key.order" "$src" "pam_unix.so 위" "아래" fail
     fi
 }
 
 # 숫자 값 비교: judge 키 출처 값 연산자 기준값 기대값설명
 judge() {
     if [ -z "$3" ]; then
-        record "$1" "$2" "$6" "설정 없음" 취약
+        record "$1" "$2" "$6" "설정 없음" fail
     elif ! is_int "$3"; then
-        record "$1" "$2" "$6" "$3" 수동확인
+        record "$1" "$2" "$6" "$3" manual
     elif [ "$3" "$4" "$5" ]; then
-        record "$1" "$2" "$6" "$3" 양호
+        record "$1" "$2" "$6" "$3" pass
     else
-        record "$1" "$2" "$6" "$3" 취약
+        record "$1" "$2" "$6" "$3" fail
     fi
 }
 
 # 값 없는 옵션(enforce_for_root) 확인: flag 키 출처 값
 flag() {
-    if [ -n "$3" ]; then record "$1" "$2" "설정" "설정" 양호
-    else record "$1" "$2" "설정" "설정 없음" 취약; fi
+    if [ -n "$3" ]; then record "$1" "$2" "설정" "설정" pass
+    else record "$1" "$2" "설정" "설정 없음" fail; fi
 }
 
 command -v python3 >/dev/null 2>&1 || { echo "python3 필요" >&2; exit 2; }
 
 if [ "$(id -u)" -ne 0 ]; then
-    cce_finish 수동확인 NOT_ROOT "root 권한 필요: sudo bash $0"
+    cce_fact privilege.root "id -u" "0" "$(id -u)" manual
+    cce_finish manual NOT_ROOT "root 권한 필요: sudo bash $0"
     exit 2
 fi
 
@@ -165,7 +175,7 @@ for name in system-auth password-auth common-password; do
     line=$(pam_line "$pam" pam_pwquality.so)
     if check_module "$key_q" "$pam" pam_pwquality.so "$line" "$unix"; then
         [ -z "$(pam_arg "$line" conf)" ] ||
-            record "$key_q.conf" "$pam" "conf= 옵션 없음" "다른 설정 파일 사용" 수동확인
+            record "$key_q.conf" "$pam" "conf= 옵션 없음" "다른 설정 파일 사용" manual
         for key in minlen dcredit ucredit lcredit ocredit; do
             src=$pam
             val=$(pam_arg "$line" "$key")
@@ -193,7 +203,7 @@ for name in system-auth password-auth common-password; do
     old=$(pam_arg "$unix" remember)
     if [ -z "$line" ] && is_int "${old:-x}" && [ "$old" -ge "$REMEMBER" ]; then
         record "$key_h.remember" "$pam (pam_unix.so)" "pam_pwhistory 적용, root 포함" \
-            "pam_unix remember=$old" 수동확인
+            "pam_unix remember=$old" manual
     elif check_module "$key_h" "$pam" pam_pwhistory.so "$line" "$unix"; then
         src=$pam
         val=$(pam_arg "$line" remember)
@@ -206,7 +216,7 @@ for name in system-auth password-auth common-password; do
     fi
 done
 if [ "$found_pam" -eq 0 ]; then
-    record pam.password_stack "$ETC/pam.d" "system-auth 또는 common-password" "파일 없음" 수동확인
+    record pam.password_stack "$ETC/pam.d" "system-auth 또는 common-password" "파일 없음" manual
 fi
 
 # ---------- 2. 신규 계정 기본 사용 기간 ----------
@@ -214,14 +224,14 @@ src="$ETC/login.defs"
 if [ -r "$src" ]; then
     val=$(conf_get PASS_MAX_DAYS "$src")
     if is_int "${val:-x}" && [ "$val" -lt 1 ]; then
-        record login_defs.PASS_MAX_DAYS "$src" "1~${MAX_DAYS}" "$val" 취약
+        record login_defs.PASS_MAX_DAYS "$src" "1~${MAX_DAYS}" "$val" fail
     else
         judge login_defs.PASS_MAX_DAYS "$src" "$val" -le "$MAX_DAYS" "1~${MAX_DAYS}"
     fi
     val=$(conf_get PASS_MIN_DAYS "$src")
     judge login_defs.PASS_MIN_DAYS "$src" "$val" -ge "$MIN_DAYS" "${MIN_DAYS} 이상"
 else
-    record login_defs "$src" "읽기 가능" "읽을 수 없음" 수동확인
+    record login_defs "$src" "읽기 가능" "읽을 수 없음" manual
 fi
 
 # ---------- 3. 기존 계정 (root 포함) ----------
@@ -234,7 +244,7 @@ if [ -r "$src" ]; then
         [[ $hash == \$* ]] || continue # 비밀번호 로그인이 가능한 계정만
         count=$((count + 1))
         observed="최소 ${min:-없음}, 최대 ${max:-없음}"
-        result=취약
+        result=fail
         if [ -z "$last" ]; then
             # shadow(5): 변경일이 비어 있으면 사용 기간 기능이 꺼짐
             observed="변경일 없음, $observed"
@@ -243,27 +253,27 @@ if [ -r "$src" ]; then
             observed="변경 필요 상태(변경일 0), $observed"
         elif is_int "${min:-x}" && is_int "${max:-x}" &&
              [ "$min" -ge "$MIN_DAYS" ] && [ "$max" -ge 1 ] && [ "$max" -le "$MAX_DAYS" ]; then
-            result=양호
+            result=pass
         fi
         record "shadow.$user.aging" "$src" "$expected" "$observed" "$result"
     done <"$src"
     [ "$count" -gt 0 ] ||
-        record shadow.accounts "$src" "$expected" "비밀번호가 설정된 로컬 계정 없음" 수동확인
+        record shadow.accounts "$src" "$expected" "비밀번호가 설정된 로컬 계정 없음" manual
 else
-    record shadow "$src" "$expected" "읽을 수 없음" 수동확인
+    record shadow "$src" "$expected" "읽을 수 없음" manual
 fi
 
 # ---------- 결과 출력 ----------
 join() { local IFS=';'; echo "$*"; }
 
 if [ "${#vuln[@]}" -gt 0 ]; then
-    status=취약 reason=PASSWORD_POLICY_NOT_COMPLIANT code=1
+    status=fail reason=PASSWORD_POLICY_NOT_COMPLIANT code=1
     summary="취약 항목: $(join "${vuln[@]}")"
 elif [ "${#manual[@]}" -gt 0 ]; then
-    status=수동확인 reason=MANUAL_REVIEW_REQUIRED code=2
+    status=manual reason=MANUAL_REVIEW_REQUIRED code=2
     summary="확인 필요: $(join "${manual[@]}")"
 else
-    status=양호 reason=PASSWORD_POLICY_COMPLIANT code=0
+    status=pass reason=PASSWORD_POLICY_COMPLIANT code=0
     summary="비밀번호 복잡성, 이력, 사용 기간 정책이 기준을 충족함"
 fi
 
