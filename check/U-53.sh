@@ -1,62 +1,84 @@
 #!/usr/bin/env bash
-set -uo pipefail
+# KISA U-53: 사용 중인 FTP 서비스의 접속 배너를 읽기 전용으로 점검합니다.
+set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
-source "${SCRIPT_DIR}/../lib/os_lib.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/cce_result.sh"
 
-readonly ITEM_CODE="U-53"
-readonly ITEM_TITLE="FTP 서비스 정보 노출 제한"
-readonly ACTION_TAG="승인요청"
-readonly IMPACT="배너 문구 변경 후 FTP 서비스 reload 가 필요해 관리자 승인이 필요함"
-readonly SEVERITY="하"
+readonly DISCLOSURE_PATTERN='(vsftpd|proftpd|pure-?ftpd|[0-9]+\.[0-9]+(\.[0-9]+)?)'
 
-CHECK_DETAIL=""
-
-do_check() {
-    local checked="false" offenders=()
-
-    local vsftpd_conf="/etc/vsftpd.conf"
-    [ -r "$vsftpd_conf" ] || vsftpd_conf="/etc/vsftpd/vsftpd.conf"
-    if [ -r "$vsftpd_conf" ]; then
-        checked="true"
-        local banner_line banner_value
-        banner_line="$(grep -E '^[[:space:]]*(ftpd_banner|banner_file)[[:space:]]*=' "$vsftpd_conf" 2>/dev/null | tail -n1)"
-        if [ -z "$banner_line" ]; then
-            offenders+=("${vsftpd_conf}(ftpd_banner 미설정, 기본 배너 사용)")
-        else
-            banner_value="${banner_line#*=}"
-            if printf '%s' "$banner_value" | grep -Eqi '(vsftpd|proftpd|pure-?ftpd|[0-9]+\.[0-9]+([.][0-9]+)?)'; then
-                offenders+=("${vsftpd_conf}(제품명 또는 버전 문자열 노출)")
-            fi
-        fi
-    fi
-
-    if [ -r /etc/proftpd/proftpd.conf ]; then
-        checked="true"
-        local val
-        val="$(grep -Ei '^[[:space:]]*ServerIdent[[:space:]]' /etc/proftpd/proftpd.conf 2>/dev/null | tail -n1 | awk '{print tolower($2)}')"
-        [ "$val" = "off" ] || offenders+=("/etc/proftpd/proftpd.conf(ServerIdent off 미설정)")
-    fi
-
-    if [ "$checked" = "false" ]; then
-        CHECK_DETAIL="FTP 서비스(vsftpd/proftpd)가 설치되어 있지 않아 해당 없음(양호)."
-        return "$KISA_EXIT_GOOD"
-    fi
-
-    if [ "${#offenders[@]}" -gt 0 ]; then
-        CHECK_DETAIL="배너에 버전 정보가 노출될 수 있는 설정 발견: $(IFS='; '; echo "${offenders[*]}")"
-        return "$KISA_EXIT_VULN"
-    fi
-
-    CHECK_DETAIL="설치된 FTP 서비스의 배너에 버전 정보 노출 설정이 없음."
-    return "$KISA_EXIT_GOOD"
+unverified() {
+    cce_finish fail "$1" "$2"
+    exit 1
 }
 
-verify_and_get_status do_check
+unit_disabled_or_missing() {
+    grep -Fxq 'ActiveState=inactive' <<<"$1" &&
+        grep -Eqx 'LoadState=not-found|UnitFileState=(disabled|masked|masked-runtime)' <<<"$1"
+}
 
-if [ "$KISA_DUAL_MISMATCH" = "true" ]; then
-    CHECK_DETAIL="이중 검증 결과가 일치하지 않아 신뢰할 수 있는 판정을 내릴 수 없음. 재점검 필요."
+(( EUID == 0 )) || unverified permission_required 'FTP 리스너의 프로세스를 확인하려면 root 권한이 필요합니다.'
+
+vsftpd_unit=$(systemctl show vsftpd.service -p LoadState -p ActiveState -p UnitFileState) ||
+    unverified service_state_unavailable 'vsftpd 서비스 상태 조회에 실패했습니다.'
+proftpd_unit=$(systemctl show proftpd.service -p LoadState -p ActiveState -p UnitFileState) ||
+    unverified service_state_unavailable 'ProFTPD 서비스 상태 조회에 실패했습니다.'
+listeners=$(ss -H -ltnp | awk '$4 ~ /:(21|990)$/ || /"(vsftpd|proftpd|pure-ftpd)(-[[:alnum:]_-]+)?"/') ||
+    unverified listeners_unavailable 'FTP 리스너 조회에 실패했습니다.'
+
+if [[ -z "$listeners" ]] && unit_disabled_or_missing "$vsftpd_unit" && unit_disabled_or_missing "$proftpd_unit"; then
+    cce_fact ftp.vsftpd_unit systemd:vsftpd.service '미등록 또는 비활성화' "$vsftpd_unit" pass
+    cce_fact ftp.proftpd_unit systemd:proftpd.service '미등록 또는 비활성화' "$proftpd_unit" pass
+    cce_fact ftp.listener_count ss '0' '0' pass
+    cce_finish pass ftp_not_in_use 'FTP 서비스가 미사용 상태이며 확인 범위의 FTP 리스너가 없습니다.'
+    exit 0
 fi
 
-print_json_result "$ITEM_CODE" "$ITEM_TITLE" "$KISA_STATUS" "점검" \
-    "$CHECK_DETAIL" "$ACTION_TAG" "$IMPACT" "$SEVERITY"
+[[ -n "$listeners" && "$listeners" != *$'\n'* ]] ||
+    unverified listener_scope_unconfirmed '단일 FTP 리스너를 확인하지 못했습니다.'
+
+case "$listeners" in
+    *'"vsftpd"'*)
+        unit_name=vsftpd.service
+        active_unit=$vsftpd_unit
+        other_unit=$proftpd_unit
+        ;;
+    *'"proftpd"'*)
+        unit_name=proftpd.service
+        active_unit=$proftpd_unit
+        other_unit=$vsftpd_unit
+        ;;
+    *)
+        unverified unsupported_ftp_listener 'vsftpd 또는 ProFTPD 리스너를 확인하지 못했습니다.'
+        ;;
+esac
+grep -Fxq 'ActiveState=active' <<<"$active_unit" && grep -Fxq 'ActiveState=inactive' <<<"$other_unit" ||
+    unverified service_state_unconfirmed '리스너와 FTP 서비스의 가동 상태를 함께 확인하지 못했습니다.'
+
+read -r _ _ _ local_address _ <<<"$listeners"
+case "$local_address" in
+    127.0.0.1:21|0.0.0.0:21) loopback=127.0.0.1 ;;
+    '[::1]:21'|'[::]:21'|'*:21') loopback=::1 ;;
+    *) unverified unsupported_binding '로컬에서 접근 가능한 TCP 21번의 FTP 리스너가 필요합니다.' ;;
+esac
+
+cce_fact ftp.active_unit "systemd:$unit_name" '리스너를 가진 활성 FTP 서비스' "$active_unit" pass
+cce_fact ftp.listener ss '로컬에서 접근 가능한 TCP 21번' "$local_address" pass
+
+# 확인한 로컬 리스너의 로그인 전 첫 응답 한 줄을 읽습니다.
+greeting=$(timeout 3 bash -c '
+    IFS= read -r -n 513 line <"/dev/tcp/$1/21" && printf "%s" "$line"
+' _ "$loopback") || unverified banner_unavailable '로컬 FTP 배너 조회에 실패했습니다.'
+(( ${#greeting} < 513 )) || unverified banner_too_long 'FTP 배너 길이가 점검 범위를 넘었습니다.'
+greeting=${greeting%$'\r'}
+[[ "$greeting" == '220 '* ]] ||
+    unverified banner_type_unconfirmed '한 줄짜리 FTP 220 응답을 확인하지 못했습니다.'
+
+expected='제품명이나 버전 형태의 문자열이 없음'
+banner_source="FTP ($loopback) TCP/21"
+if [[ "${greeting,,}" =~ $DISCLOSURE_PATTERN ]]; then
+    cce_fact ftp.banner "$banner_source" "$expected" "$greeting" fail
+    cce_finish fail ftp_banner_disclosure '접속 배너에서 FTP 제품명 또는 버전 형태의 문자열이 확인됐습니다.'
+else
+    cce_fact ftp.banner "$banner_source" "$expected" "$greeting" pass
+    cce_finish pass ftp_banner_no_disclosure '접속 배너에서 FTP 제품명이나 버전 형태의 문자열이 확인되지 않았습니다.'
+fi

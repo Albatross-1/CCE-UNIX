@@ -1,13 +1,20 @@
 cce_facts=()
 
+cce_normalize_result() {
+    case "${1,,}" in
+        pass|met) printf '%s\n' pass ;;
+        *) printf '%s\n' fail ;;
+    esac
+}
+
 cce_fact() {
     (( $# == 5 )) || return 2
-    cce_facts+=("$@")
+    cce_facts+=("$1" "$2" "$3" "$4" "$(cce_normalize_result "$5")")
 }
 
 cce_finish() {
     local filename=${0##*/}
-    python3 - "${filename%.sh}" "$1" "$2" "$3" "${cce_facts[@]}" <<'PY'
+    python3 - "${filename%.sh}" "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}" <<'PY'
 import json
 import sys
 
