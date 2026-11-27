@@ -72,11 +72,15 @@
 | U-66 | 정책에 따른 시스템 로깅 설정 | |
 | U-67 | 로그 디렉터리 소유자 및 권한 설정 | |
 
-## U-54~U-67 실행
+## U-53~U-67 실행
 
-Python 3.6 이상을 사용하는 systemd 기반 Linux에서 `sudo bash check/U-54.sh`처럼 항목별로 실행합니다. 점검 결과는 표준 출력에 한 줄의 JSON으로 기록됩니다. `status`와 근거 항목의 `result`는 `pass` 또는 `fail`입니다. 종료 코드 0은 기준 충족, 1은 기준 미충족, 2는 수동 확인 필요 또는 실행 오류입니다. 수동 확인이 필요한 경우에도 `reason_code`와 `evidence_items`에 사유가 기록됩니다.
+systemd 기반 Linux에서 Bash 4.4 이상으로 실행합니다. U-53~U-67의 각 실행 파일에는 공통 Bash 함수가 포함되어 있습니다. Ansible에서는 `ansible 서버그룹 -b -m ansible.builtin.script -a check/U-54.sh`처럼 점검 파일 하나를 전송해 실행할 수 있습니다.
+
+점검 결과는 표준 출력에 한 줄의 JSON으로 기록됩니다. `status`와 근거 항목의 `result`는 `pass` 또는 `fail`입니다. U-54~U-67의 종료 코드 0은 기준 충족, 1은 기준 미충족, 2는 수동 확인 필요 또는 실행 오류입니다. 수동 확인 사유는 `reason_code`와 `evidence_items`에 기록됩니다.
 
 - FTP 점검은 vsftpd와 ProFTPD의 리스너 및 설정을 확인합니다. 방화벽, 복합 가상 호스트, 레거시 데몬으로만 제어되는 정책은 수동 확인이 필요할 수 있습니다. SNMP 점검은 Net-SNMP 설정을 확인하며 기존 v3 키만으로 원본 암호의 복잡도를 확인할 수 없는 경우 수동 확인을 기록합니다.
-- U-64는 `--policy FILE`로 승인된 패치 검토 기록을 받습니다. JSON의 문자열 필드는 `os_id`, `os_version`, `kernel_release`, `policy_reference`, `supported_until`, `last_review`입니다. 날짜는 `YYYY-MM-DD`, `review_interval_days`는 양의 정수, `vendor_advisories_applied`는 검토 후 적용 여부를 나타내는 불리언입니다. 벤더 지원 기간과 권고사항 적용 기록을 파일에 기입하면 스크립트가 실행 중인 OS·커널과 검토 주기를 대조합니다.
+- U-64는 `--policy FILE`로 원격 호스트에 있는 승인된 패치 검토 기록을 받으며, 이 JSON을 읽을 때 `jq`를 사용합니다. JSON의 문자열 필드는 `os_id`, `os_version`, `kernel_release`, `policy_reference`, `supported_until`, `last_review`입니다. 날짜는 `YYYY-MM-DD`, `review_interval_days`는 양의 정수, `vendor_advisories_applied`는 검토 후 적용 여부를 나타내는 불리언입니다. 벤더 지원 기간과 권고사항 적용 기록을 파일에 기입하면 스크립트가 실행 중인 OS·커널과 검토 주기를 대조합니다.
 - U-65는 `--approved-source SOURCE`를 반복해 승인된 NTP 서버를 받습니다. 현재 선택된 피어와 대조할 수 있도록 IP 주소를 사용할 수 있습니다. Chrony와 systemd-timesyncd에서 구성된 원본 호스트명을 확인할 수 있는 경우 호스트명도 사용할 수 있습니다.
 - U-66은 `--policy FILE`로 승인된 로깅 규칙을 받습니다. 파일에 `authpriv.* /var/log/secure`처럼 rsyslog selector와 목적지를 한 줄에 하나씩 입력합니다. `journal persistent` 행은 디스크 저널에 현재 부팅 기록이 있는지 확인합니다. 원격 수집기 수신과 복합 rsyslog ruleset은 수동 확인이 필요합니다.
+
+공통 Bash 함수를 수정한 후 `bash check/lib/refresh.sh`로 실행 파일에 반영합니다.
