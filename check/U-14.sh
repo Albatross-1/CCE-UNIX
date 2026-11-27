@@ -2,32 +2,118 @@
 # U-14: root 홈, PATH 디렉터리 권한 및 PATH 설정 점검
 # 읽기 전용 점검 스크립트
 
+set -u
+
 STATUS="PASS"
+REASON_CODE="U14_OK"
+SUMMARY="점검 기준을 확인함"
+cce_facts=()
 
-fail() {
-    echo "[FAIL] $1"
+cce_fact() {
+    (( $# == 5 )) || return 2
+    cce_facts+=("$@")
+}
+
+cce_finish() {
+    local filename=${0##*/}
+    python3 - "${filename%.sh}" "$1" "$2" "$3" "${cce_facts[@]}" <<'PY'
+import json
+import sys
+
+code, status, reason, summary, *values = sys.argv[1:]
+fields = ("key", "source", "expected", "observed", "result")
+width = len(fields)
+
+if len(values) % width:
+    raise SystemExit("잘못된 fact 데이터")
+
+items = [
+    dict(zip(fields, values[i:i + width]))
+    for i in range(0, len(values), width)
+]
+
+print(json.dumps({
+    "schema_version": 1,
+    "code": code,
+    "status": status,
+    "reason_code": reason,
+    "evidence": summary,
+    "evidence_items": items,
+}, ensure_ascii=False))
+PY
+}
+
+mark_fail() {
     STATUS="FAIL"
+    REASON_CODE="U14_VULNERABLE"
+    SUMMARY="취약 기준에 해당하는 항목을 확인함"
 }
 
-review() {
-    echo "[REVIEW] $1"
-    [[ "$STATUS" == "PASS" ]] && STATUS="REVIEW"
+mark_review() {
+    if [[ "$STATUS" == "PASS" ]]; then
+        STATUS="REVIEW"
+        REASON_CODE="U14_REVIEW_REQUIRED"
+        SUMMARY="자동 판정할 수 없어 수동 확인이 필요한 항목이 있음"
+    fi
 }
 
-check_dir_chain() {
-    local label="$1"
+finish() {
+    cce_finish "$STATUS" "$REASON_CODE" "$SUMMARY"
+
+    case "$STATUS" in
+        PASS) exit 0 ;;
+        FAIL) exit 1 ;;
+        REVIEW) exit 2 ;;
+    esac
+}
+
+if [[ "$EUID" -ne 0 ]]; then
+    cce_fact \
+        "execution_privilege" \
+        "EUID" \
+        "root 권한으로 실행" \
+        "현재 EUID=$EUID" \
+        "REVIEW"
+    STATUS="REVIEW"
+    REASON_CODE="U14_REQUIRES_ROOT"
+    SUMMARY="root 권한으로 다시 실행해야 함"
+    finish
+fi
+
+record_directory_chain() {
+    local key_prefix="$1"
     local dir="$2"
-    local canonical current part owner group mode
+    local missing_result="$3"
+    local canonical current part owner group mode perm
     local -a parts
 
-    echo "  경로 권한 확인: $label ($dir)"
-
     if [[ ! -d "$dir" ]]; then
-        review "디렉터리가 없거나 확인할 수 없음: $dir"
+        cce_fact \
+            "${key_prefix}_directory" \
+            "$dir" \
+            "존재하며 소유자와 권한을 확인할 수 있음" \
+            "디렉터리가 없거나 확인할 수 없음" \
+            "$missing_result"
+
+        if [[ "$missing_result" == "FAIL" ]]; then
+            mark_fail
+        else
+            mark_review
+        fi
         return
     fi
 
-    canonical=$(readlink -m -- "$dir")
+    canonical=$(readlink -m -- "$dir" 2>/dev/null) || {
+        cce_fact \
+            "${key_prefix}_canonical_path" \
+            "$dir" \
+            "경로를 정규화할 수 있음" \
+            "경로 정규화 실패" \
+            "REVIEW"
+        mark_review
+        return
+    }
+
     current="/"
     IFS='/' read -r -a parts <<< "${canonical#/}"
 
@@ -35,27 +121,43 @@ check_dir_chain() {
         [[ -z "$part" ]] && continue
         current="${current%/}/$part"
 
-        owner=$(stat -c '%U' -- "$current" 2>/dev/null)
-        group=$(stat -c '%G' -- "$current" 2>/dev/null)
-        mode=$(stat -c '%a' -- "$current" 2>/dev/null)
+        owner=$(stat -L -c '%U' -- "$current" 2>/dev/null || true)
+        group=$(stat -L -c '%G' -- "$current" 2>/dev/null || true)
+        mode=$(stat -L -c '%a' -- "$current" 2>/dev/null || true)
 
         if [[ -z "$mode" ]]; then
-            review "권한 확인 실패: $current"
+            cce_fact \
+                "${key_prefix}_directory_${current}" \
+                "$current" \
+                "소유자와 권한을 확인할 수 있음" \
+                "stat 확인 실패" \
+                "REVIEW"
+            mark_review
             continue
         fi
 
-        printf "    %s owner=%s group=%s mode=%s\n" \
-            "$current" "$owner" "$group" "$mode"
+        perm=$((8#$mode))
+        local_result="PASS"
+        expected="root 소유이며 그룹·일반 사용자 쓰기 권한이 없어야 함"
+        observed="owner=$owner group=$group mode=$mode"
 
         if [[ "$owner" != "root" ]]; then
-            fail "root 소유가 아닌 디렉터리: $current"
+            local_result="FAIL"
+            mark_fail
+        elif (( perm & 0002 )); then
+            local_result="FAIL"
+            mark_fail
+        elif (( perm & 0020 )); then
+            local_result="REVIEW"
+            mark_review
         fi
 
-        if (( (8#$mode & 0002) != 0 )); then
-            fail "모든 사용자 쓰기 권한이 있음: $current"
-        elif (( (8#$mode & 0020) != 0 )); then
-            review "그룹 쓰기 권한이 있음. 해당 그룹이 관리자 전용인지 확인: $current ($group)"
-        fi
+        cce_fact \
+            "${key_prefix}_directory_${current}" \
+            "$current" \
+            "$expected" \
+            "$observed" \
+            "$local_result"
     done
 }
 
@@ -63,62 +165,144 @@ check_path() {
     local label="$1"
     local path="$2"
     local entry
+    local index=0
+    local last_index
     local -a entries
 
-    echo "  $label: $path"
-
     if [[ -z "$path" ]]; then
-        fail "$label 값을 가져오지 못함"
+        cce_fact \
+            "${label}_path" \
+            "$label" \
+            "비어 있지 않은 PATH" \
+            "PATH 값을 확인하지 못함" \
+            "FAIL"
+        mark_fail
         return
     fi
 
+    cce_fact \
+        "${label}_path" \
+        "$label" \
+        "절대 경로로 구성되고 현재 디렉터리가 앞이나 중간에 없어야 함" \
+        "$path" \
+        "PASS"
+
     if [[ "$path" == :* || "$path" == *: || "$path" == *::* ]]; then
-        fail "$label 에 빈 경로 요소가 있음"
+        cce_fact \
+            "${label}_empty_path_element" \
+            "$label" \
+            "빈 PATH 항목이 없어야 함" \
+            "빈 PATH 항목이 있음" \
+            "FAIL"
+        mark_fail
     fi
 
     IFS=':' read -r -a entries <<< "$path"
+    last_index=$((${#entries[@]} - 1))
 
     for entry in "${entries[@]}"; do
         if [[ -z "$entry" ]]; then
+            ((index += 1))
             continue
         fi
 
-        if [[ "$entry" == "." || "$entry" != /* ]]; then
-            fail "$label 에 현재 디렉터리 또는 상대 경로가 있음: $entry"
+        if [[ "$entry" == "." ]]; then
+            if (( index == last_index )); then
+                cce_fact \
+                    "${label}_dot_position" \
+                    "$label" \
+                    "현재 디렉터리(.)는 PATH 맨 앞이나 중간에 없어야 함" \
+                    "현재 디렉터리가 PATH 맨 끝에 있음" \
+                    "PASS"
+            else
+                cce_fact \
+                    "${label}_dot_position" \
+                    "$label" \
+                    "현재 디렉터리(.)는 PATH 맨 앞이나 중간에 없어야 함" \
+                    "현재 디렉터리가 PATH 맨 앞이나 중간에 있음" \
+                    "FAIL"
+                mark_fail
+            fi
+            ((index += 1))
             continue
         fi
 
-        check_dir_chain "$label 항목" "$entry"
+        if [[ "$entry" != /* ]]; then
+            cce_fact \
+                "${label}_relative_path_${index}" \
+                "$label" \
+                "절대 경로 사용" \
+                "상대 경로: $entry" \
+                "FAIL"
+            mark_fail
+            ((index += 1))
+            continue
+        fi
+
+        record_directory_chain "${label}_entry_${index}" "$entry" "REVIEW"
+        ((index += 1))
     done
 }
 
-if [[ "$EUID" -ne 0 ]]; then
-    echo "root 권한으로 실행해야 합니다: sudo bash U-14.sh"
-    exit 2
-fi
+# 시스템 식별 정보
+cce_fact \
+    "hostname" \
+    "hostname" \
+    "점검 대상 호스트 식별" \
+    "$(hostname 2>/dev/null || printf '확인 실패')" \
+    "PASS"
 
-echo "=== U-14 점검 시작 ==="
-date
-hostname
+cce_fact \
+    "checked_at" \
+    "date -Is" \
+    "점검 시각 기록" \
+    "$(date -Is 2>/dev/null || date)" \
+    "PASS"
 
-root_home=$(getent passwd root | cut -d: -f6)
-root_path=$(su - root -s /bin/bash -c 'printf "%s" "$PATH"' 2>/dev/null)
-sudo_path=$(sudo -n printenv PATH 2>/dev/null)
+# root 계정의 홈 디렉터리
+root_entry=$(getent passwd root 2>/dev/null || true)
+root_home=$(printf '%s\n' "$root_entry" | cut -d: -f6)
 
-echo "=== root 홈 디렉터리 ==="
-check_dir_chain "root 홈" "$root_home"
-
-echo "=== root 로그인 PATH ==="
-check_path "root PATH" "$root_path"
-
-echo "=== sudo 실행 PATH ==="
-if [[ -n "$sudo_path" ]]; then
-    check_path "sudo PATH" "$sudo_path"
+if [[ -z "$root_home" ]]; then
+    cce_fact \
+        "root_home" \
+        "getent passwd root" \
+        "root 홈 디렉터리가 설정되어 있어야 함" \
+        "root 계정 정보를 확인하지 못함" \
+        "FAIL"
+    mark_fail
 else
-    review "sudo PATH를 가져오지 못함"
+    record_directory_chain "root_home" "$root_home" "FAIL"
 fi
 
-echo "=== 최종 판정: $STATUS ==="
-[[ "$STATUS" == "FAIL" ]] && exit 1
-[[ "$STATUS" == "REVIEW" ]] && exit 2
-exit 0
+# root 로그인 PATH
+root_path=$(su - root -s /bin/bash -c 'printf "%s" "${PATH-}"' 2>/dev/null || true)
+
+if [[ -z "$root_path" ]]; then
+    cce_fact \
+        "root_path" \
+        "su - root 환경" \
+        "root PATH 값을 확인할 수 있어야 함" \
+        "root PATH 확인 실패" \
+        "REVIEW"
+    mark_review
+else
+    check_path "root" "$root_path"
+fi
+
+# sudo secure_path가 설정되어 확인 가능한 경우 추가 점검
+sudo_path=$(sudo -n printenv PATH 2>/dev/null || true)
+
+if [[ -n "$sudo_path" ]]; then
+    check_path "sudo" "$sudo_path"
+else
+    cce_fact \
+        "sudo_path" \
+        "sudo -n printenv PATH" \
+        "설정된 경우 경로를 확인" \
+        "sudo PATH를 가져오지 못함" \
+        "REVIEW"
+    mark_review
+fi
+
+finish
