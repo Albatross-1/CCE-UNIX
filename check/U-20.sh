@@ -8,6 +8,7 @@ cce_check() {
   cce_root || return
 
   local expected='root 소유, 권한 0600 이하'
+  local summary_key='file.service_config.summary'
   local file directory scan_file metadata uid gid mode
   local checked=0 failed=0 incomplete=0
   local -a files=() directories=()
@@ -28,7 +29,7 @@ cce_check() {
 
   if (( ${#directories[@]} > 0 )); then
     scan_file=$(mktemp) || {
-      cce_manual file.service_config.permissions /etc \
+      cce_manual "$summary_key" /etc \
         '점검 목록을 저장할 임시 파일을 만들 수 없습니다.' manual_review_required
       return
     }
@@ -69,16 +70,19 @@ cce_check() {
   done
 
   if (( failed > 0 )); then
+    cce_manual "$summary_key" /etc \
+      "점검한 파일 ${checked}개 중 ${failed}개가 소유자 또는 권한 기준을 위반했습니다." \
+      criteria_not_met
     return 1
   fi
 
   if (( incomplete || checked == 0 )); then
-    cce_manual file.service_config.permissions /etc \
+    cce_manual "$summary_key" /etc \
       "점검한 파일 ${checked}개. 전체 판정을 확정할 수 없습니다." manual_review_required
     return
   fi
 
-  cce_fact file.service_config.permissions /etc "$expected" \
+  cce_fact "$summary_key" /etc "$expected" \
     "점검한 파일 ${checked}개, 취약 항목 0개" pass
   return 0
 }
