@@ -1,128 +1,72 @@
 #!/usr/bin/env bash
-# /U-06.sh
-# U-06 사용자 계정 su 기능 제한 - 점검 전용(Linux, Solaris, AIX, HP-UX). 설정은 바꾸지 않음
-# 양호: su 를 특정 그룹 사용자만 사용하도록 제한 (Linux: pam_wheel 또는 su 파일 권한,
-#       그 외: su 파일 권한). 일반 사용자 계정이 없으면 제한 불필요
-# 취약: 모든 사용자가 su 를 사용할 수 있음
-# 결과: JSON 한 줄 (표준 출력, status/result 는 pass|fail)
-#       두 방식 중 하나만 충족하면 pass 이며, 나머지 방식의 항목도 pass 로 표시
-# 종료 코드: 0=양호, 1=취약, 2=수동확인(또는 실행 오류)
-# 수동확인은 JSON 에서 fail 이며 reason_code 로 구분
-# 필요: bash 4 이상, python3 / 실행: sudo bash U-06.sh
-set -u
-export PATH="$PATH:/usr/sbin:/sbin"
-[ -d /usr/xpg4/bin ] && PATH=/usr/xpg4/bin:$PATH
+# /check/U-06.sh
+# U-06 사용자 계정 su 기능 제한
+#
+# su 는 "다른 계정(특히 대장 root)으로 변신"하는 명령.
+#               정해진 모임(그룹)의 사람만 변신할 수 있게 막았는지 확인해요.
+# [양호] 아래 둘 중 하나면 돼요.
+#        (1) 로그인 규칙(PAM)에 pam_wheel 설정   (2) su 파일을 특정 그룹만 실행(예: 4750)
+#        일반 사용자 계정이 하나도 없으면 막을 필요가 없어서 양호
+# [실행] sudo bash check/U-06.sh      (확인만 하고 아무것도 바꾸지 않아요)
+# [종료 코드] 0=양호  1=취약  2=사람이 직접 확인해야 함
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts modes || exit 2
+
+cce_title='su 기능 제한'
 ETC=${ETC_DIR:-/etc}
 SU_LIST=${SU_PATHS:-"/usr/bin/su /bin/su"}
 
-# ---------- 출력 함수 ----------
-cce_facts=()
+# ---------- 결과를 잠깐 모아 두는 상자 ----------
+# 두 방식 중 하나만 맞으면 되므로, 끝까지 본 다음에 한꺼번에 기록.
+NOTES=()
+note() { NOTES+=("$1" "$2" "$3" "$4" "$5"); }   # 이름 출처 기준 확인값 판정
 
-cce_normalize_result() {
-    case "${1,,}" in
-        pass|met) printf '%s\n' pass ;;
-        *) printf '%s\n' fail ;;
-    esac
-}
-
-cce_fact() {
-    (( $# == 5 )) || return 2
-    cce_facts+=("$1" "$2" "$3" "$4" "$(cce_normalize_result "$5")")
-}
-
-cce_finish() {
-    local filename=${0##*/} utf8
-    # 한글 출력에 사용할 UTF-8 로케일 (OS 마다 이름이 다름)
-    utf8=$(locale -a 2>/dev/null | grep -iE '^(C|en_US|ko_KR)\.utf-?8$' | head -n 1)
-    # -I: 현재 폴더의 json.py 등을 불러오지 않음
-    LC_ALL=${utf8:-C.UTF-8} python3 -I - "${filename%.sh}" "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}" <<'PY'
-import json
-import sys
-
-code, status, reason, summary, *values = sys.argv[1:]
-fields = ("key", "source", "expected", "observed", "result")
-width = len(fields)
-items = [
-    dict(zip(fields, values[i:i + width]))
-    for i in range(0, len(values), width)
-]
-
-print(json.dumps({
-    "schema_version": 1,
-    "code": code,
-    "status": status,
-    "reason_code": reason,
-    "evidence": summary,
-    "evidence_items": items,
-}, ensure_ascii=False))
-PY
-}
-
-# ---------- 판정 기록 ----------
-VULN=""
-MANUAL=""
-
-# record key source expected observed result(pass|fail|manual)
-record() {
-    cce_fact "$@"
-    case "$5" in
-        fail)   VULN="${VULN:+$VULN; }$1: $4" ;;
-        manual) MANUAL="${MANUAL:+$MANUAL; }$1: $4" ;;
-    esac
-}
-
-# 계정 DB 출력: db passwd|group (실제 /etc 점검이면 NIS/LDAP 포함)
+# 계정(passwd)이나 그룹(group) 명단 읽기. 실제 /etc 면 외부 계정까지 포함
 db() {
     cat "$ETC/$1" 2>/dev/null
-    if [ "$ETC" = /etc ] && command -v getent >/dev/null 2>&1; then
-        echo
-        getent "$1" 2>/dev/null
-    fi
+    if [[ $ETC == /etc ]]; then echo; cce_nss_records "$1"; fi
 }
 
-# 그룹 구성원(보조 그룹 + 기본 그룹). 그룹이 없으면 실패
+# 그룹에 속한 계정 목록. 그룹이 없으면 실패
 members() {
-    local line gid list
+    local line gid list x
     line=$(db group | awk -F: -v g="$1" '$1 == g { print; exit }')
-    [ -n "$line" ] || return 1
-    IFS=: read -r _ _ gid list <<<"$line"
-    { tr ',' '\n' <<<"$list"; db passwd | awk -F: -v g="$gid" '$4 == g { print $1 }'; } |
+    [[ -n $line ]] || return 1
+    IFS=: read -r x x gid list <<< "$line"
+    { tr ',' '\n' <<< "$list"; db passwd | awk -F: -v g="$gid" '$4 == g { print $1 }'; } |
         awk 'NF && !seen[$0]++' | paste -s -d ',' -
 }
 
-# ---------- 일반 사용자 계정 확인 ----------
-# 결과: USERS=none|exists|unknown
+# ---------- 점검 1: 일반 사용자 계정이 있는지 ----------
+# 결과: USERS = none(없음) / exists(있음) / unknown(모름)
 check_users() {
-    local src="$ETC/passwd" min=$1 v list
-    if [ ! -r "$src" ]; then
+    local src=$ETC/passwd min list
+    if [[ ! -r $src ]]; then
         USERS=unknown
-        record users.general "$src" "읽기 가능" "파일 없음 또는 읽을 수 없음" manual
+        note users.general "$src" '읽기 가능' '파일 없음 또는 읽을 수 없음' manual
         return
     fi
-    if [ -r "$ETC/login.defs" ]; then
-        v=$(awk '$1 == "UID_MIN" { v=$2 } END { print v }' "$ETC/login.defs")
-        [[ $v =~ ^[0-9]+$ ]] && min=$v
-    fi
+    min=$(cce_login_defs_number "$ETC/login.defs" UID_MIN 1000)   # 일반 계정이 시작되는 번호
     list=$(db passwd | awk -F: -v min="$min" '
         $1 ~ /^[+#-]/ || NF < 7 { next }
         $3 !~ /^[0-9]+$/ || $3+0 < min { next }
         $3 == 60001 || $3 == 60002 || $3 == 65534 || $3 == 65535 || $3 == 4294967294 { next }
         $7 ~ /\/(nologin|false|sync|shutdown|halt)$/ { next }
         !seen[$1]++ { print $1 }' | paste -s -d ',' -)
-    if [ -n "$list" ]; then
+    if [[ -n $list ]]; then
         USERS=exists
-        record users.general "passwd (UID >= $min)" "일반 계정 확인" "일반 계정: $list" pass
-    elif grep '^[+-]' "$src" >/dev/null 2>&1; then
+        note users.general "passwd (UID >= $min)" '일반 계정 확인' "일반 계정: $list" pass
+    elif grep -q '^[+-]' "$src"; then
         USERS=unknown
-        record users.general "$src" "계정 확인 가능" "NIS 항목이 있어 확인 필요" manual
+        note users.general "$src" '계정 확인 가능' '외부(NIS) 항목이 있어 확인 필요' manual
     else
         USERS=none
-        record users.general "passwd (UID >= $min)" "일반 계정 확인" "일반 계정 없음" pass
+        note users.general "passwd (UID >= $min)" '일반 계정 확인' '일반 계정 없음' pass
     fi
 }
 
-# ---------- PAM (Linux) ----------
-# pam.d 파일의 auth 줄 해석. 출력: "판정|내용|그룹"
+# ---------- 점검 2: PAM 규칙 ----------
+# 파일의 auth 줄을 위에서부터 읽고 "판정|설명|그룹" 한 줄로 알려줌.
 parse_pam() {
     awk '
         { sub(/#.*/, "") }
@@ -160,130 +104,106 @@ parse_pam() {
         }' "$1"
 }
 
-check_pam() { # 결과: PAM=pass|manual|fail
-    local su="$ETC/pam.d/su" sul="$ETC/pam.d/su-l" state info group list
-    local expected="auth required pam_wheel.so (use_uid 또는 group=)"
+# 결과: PAM = pass / manual / fail
+check_pam() {
+    local su=$ETC/pam.d/su sul=$ETC/pam.d/su-l state info group list
+    local expected='auth required pam_wheel.so (use_uid 또는 group=)'
     PAM=fail
-    if [ ! -f "$su" ]; then
-        record pam.su "$su" "$expected" "파일 없음" fail
-        return
-    fi
-    if [ ! -r "$su" ]; then
-        PAM=manual
-        record pam.su "$su" "읽기 가능" "읽을 수 없음" manual
-        return
-    fi
+    if [[ ! -f $su ]]; then note pam.su "$su" "$expected" '파일 없음' fail; return; fi
+    if [[ ! -r $su ]]; then PAM=manual; note pam.su "$su" '읽기 가능' '읽을 수 없음' manual; return; fi
     IFS='|' read -r state info group < <(parse_pam "$su")
-    [ "$state" != include ] || state=manual
+    [[ $state != include ]] || state=manual
     PAM=$state
-    record pam.su "$su" "$expected" "$info" "$state"
-    [ -n "$group" ] || return 0
+    note pam.su "$su" "$expected" "$info" "$state"
+    [[ -n $group ]] || return 0
 
     if list=$(members "$group"); then
-        record pam.group "group: $group" "허용 그룹 존재" "구성원: ${list:-없음(root 외 su 불가)}" pass
+        note pam.group "group: $group" '허용 그룹 있음' "구성원: ${list:-없음(root 외 su 불가)}" pass
     else
-        [ "$PAM" != pass ] || PAM=manual
-        record pam.group "group: $group" "허용 그룹 존재" "그룹 없음" manual
+        [[ $PAM != pass ]] || PAM=manual
+        note pam.group "group: $group" '허용 그룹 있음' '그룹 없음' manual
     fi
-    # su - 는 su-l 설정을 사용하므로 같은 제한이 적용되는지 확인
-    if [ "$PAM" = pass ] && [ -f "$sul" ]; then
+    # "su -" 명령은 su-l 파일을 쓰므로 거기에도 같은 제한이 걸리는지 확인
+    if [[ $PAM == pass && -f $sul ]]; then
         IFS='|' read -r state info group < <(parse_pam "$sul")
         case "$state" in
-            pass|include) record pam.su_l "$sul" "su 설정 포함 또는 자체 제한" "$info" pass ;;
+            pass|include) note pam.su_l "$sul" 'su 설정 포함 또는 자체 제한' "$info" pass ;;
             *) PAM=manual
-               record pam.su_l "$sul" "su 설정 포함 또는 자체 제한" "su - 에 제한이 적용되는지 확인 필요" manual ;;
+               note pam.su_l "$sul" 'su 설정 포함 또는 자체 제한' 'su - 에 제한이 적용되는지 확인 필요' manual ;;
         esac
     fi
 }
 
-# ---------- su 파일 권한 ----------
-check_perm() { # 결과: PERM=pass|manual|fail
-    local p q mode group list seen=() dup
-    local expected="특정 그룹만 실행(예: 4750), 기타 사용자 실행 권한 없음"
-    PERM=""
-    for p in $SU_LIST; do
-        [ -e "$p" ] || continue
+# ---------- 점검 3: su 파일 권한 ----------
+# 결과: PERM = pass / manual / fail
+check_perm() {
+    local path other info uid gid mode group list state text dup
+    local expected='특정 그룹만 실행(예: 4750), 다른 사용자 실행 권한 없음'
+    local -a done_paths=()
+    PERM=
+    for path in $SU_LIST; do
+        [[ -e $path ]] || continue
+        # 같은 파일을 두 번 보지 않기 (/bin 과 /usr/bin 이 같은 곳인 경우)
         dup=0
-        for q in ${seen[@]+"${seen[@]}"}; do [ "$p" -ef "$q" ] && dup=1; done
-        [ "$dup" -eq 0 ] || continue
-        seen+=("$p")
-        read -r mode _ _ group _ < <(ls -ldL "$p")
-        local state=pass note=""
-        case "${mode:9:1}" in
-            x|t) state=fail note="모든 사용자 실행 가능" ;;
-        esac
-        if [ "$state" = pass ]; then
-            case "$mode" in *+) state=manual note="ACL 설정 있음" ;; esac
-            case "$group" in
-                users|staff|other|nogroup|nobody) state=manual note="범위가 넓은 그룹" ;;
-            esac
-            if list=$(members "$group"); then note="${note:+$note, }구성원: ${list:-없음}"
-            else state=manual note="${note:+$note, }그룹 정보 확인 불가"; fi
+        for other in "${done_paths[@]}"; do [[ $path -ef $other ]] && dup=1; done
+        (( dup == 0 )) || continue
+        done_paths+=("$path")
+
+        info=$(cce_file_stat "$path" follow) || { PERM=manual; note su.permission "$path" "$expected" '권한 조회 실패' manual; continue; }
+        read -r uid gid mode <<< "$info"               # 주인 번호, 그룹 번호, 권한
+        group=$(db group | awk -F: -v g="$gid" '$3 == g { print $1; exit }')
+        state=pass text=
+        # 허용 틀 7776 은 "그 밖의 사람 실행(1)"만 뺀 값. 틀을 벗어나면 누구나 실행 가능
+        if ! cce_mode_ok "$uid" "$mode" 7776 "$uid"; then
+            state=fail text='모든 사용자 실행 가능'
+        else
+            [[ $(ls -ldL "$path") != ??????????+* ]] || { state=manual; text='ACL(추가 권한) 설정 있음'; }
+            case "$group" in users|staff|other|nogroup|nobody) state=manual; text='범위가 넓은 그룹' ;; esac
+            if [[ -n $group ]] && list=$(members "$group"); then text="${text:+$text, }구성원: ${list:-없음}"
+            else state=manual; text="${text:+$text, }그룹 정보 확인 불가"; fi
         fi
-        record su.permission "$p" "$expected" "$mode 그룹=$group, $note" "$state"
-        # 하나라도 열려 있으면 fail, 그다음 manual
+        note su.permission "$path" "$expected" "권한 $mode, 그룹=${group:-$gid}, $text" "$state"
+        # 하나라도 열려 있으면 fail, 그다음이 manual
         case "$state:$PERM" in
             fail:*) PERM=fail ;;
             manual:|manual:pass) PERM=manual ;;
             pass:) PERM=pass ;;
         esac
     done
-    if [ -z "$PERM" ]; then
-        PERM=manual
-        record su.permission "$SU_LIST" "su 파일 확인" "su 파일 없음" manual
-    fi
+    if [[ -z $PERM ]]; then PERM=manual; note su.permission "$SU_LIST" 'su 파일 확인' 'su 파일 없음' manual; fi
 }
 
-command -v python3 >/dev/null 2>&1 || { echo "python3 필요" >&2; exit 2; }
+# ---------- 마지막: 두 방식을 합쳐 판정하고 기록 ----------
+cce_check() {
+    cce_root || return
+    local final method= why i key expected observed result
+    check_users
+    check_pam
+    check_perm
 
-if [ "$(id -u)" -ne 0 ]; then
-    cce_fact privilege.root "id -u" "0" "$(id -u)" manual
-    cce_finish manual NOT_ROOT "root 권한 필요: sudo bash $0"
-    exit 2
-fi
+    if [[ $USERS == none ]]; then final=pass why='일반 계정이 없어 제한 불필요'
+    elif [[ $PAM == pass || $PERM == pass ]]; then
+        final=pass
+        [[ $PAM != pass ]] || method='PAM(pam_wheel)'
+        [[ $PERM != pass ]] || method="${method:+$method, }su 파일 권한"
+        why="$method 방식으로 제한되어 추가 적용 불필요"
+    elif [[ $PAM == manual || $PERM == manual || $USERS == unknown ]]; then final=manual
+    else final=fail; fi
 
-OS=$(uname -s)
-USERS=unknown PAM=fail PERM=fail
-case "$OS" in
-    Linux) check_users 1000; check_pam; check_perm ;;
-    SunOS) check_users 100; check_perm ;;
-    AIX)   check_users 200; check_perm ;;
-    HP-UX) check_users 100; check_perm ;;
-    *) PERM=manual; record os.type "uname -s" "Linux, SunOS, AIX, HP-UX" "$OS" manual ;;
-esac
-
-# ---------- 결과 출력 ----------
-if [ "$USERS" = none ]; then
-    status=pass reason=NO_GENERAL_USER code=0
-    summary="일반 사용자 계정이 없어 su 제한 불필요"
-elif [ "$PAM" = pass ] || [ "$PERM" = pass ]; then
-    status=pass reason=SU_RESTRICTED code=0
-    method=""
-    [ "$PAM" != pass ] || method="PAM(pam_wheel)"
-    [ "$PERM" != pass ] || method="${method:+$method, }su 파일 권한"
-    summary="su 가 특정 그룹으로 제한됨: $method"
-elif [ "$PAM" = manual ] || [ "$PERM" = manual ] || [ "$USERS" = unknown ]; then
-    status=manual reason=MANUAL_REVIEW_REQUIRED code=2 summary="확인 필요: $MANUAL"
-else
-    status=fail reason=SU_NOT_RESTRICTED code=1 summary="su 사용 제한 없음: $VULN"
-fi
-
-# 양호이면 필요 없는 방식의 항목은 충족으로 표시 (실제 설정값은 observed 에 남김)
-# cce_facts 는 key, source, expected, observed, result 5개씩 저장됨
-if [ "$status" = pass ]; then
-    for ((i = 0; i < ${#cce_facts[@]}; i += 5)); do
-        [ "${cce_facts[i+4]}" = fail ] || continue
-        case "${cce_facts[i]}" in
-            pam.*|su.permission) ;;
-            *) continue ;;
-        esac
-        if [ "$reason" = NO_GENERAL_USER ]; then why="일반 계정이 없어 제한 불필요"
-        else why="$method 방식으로 제한되어 추가 적용 불필요"; fi
-        cce_facts[i+2]="PAM 또는 파일 권한 중 하나로 제한 (현재 항목 기준: ${cce_facts[i+2]})"
-        cce_facts[i+3]="${cce_facts[i+3]} -> $why"
-        cce_facts[i+4]=pass
+    for ((i = 0; i < ${#NOTES[@]}; i += 5)); do
+        key=${NOTES[i]} expected=${NOTES[i+2]} observed=${NOTES[i+3]} result=${NOTES[i+4]}
+        # 전체가 양호면, 안 쓰는 방식의 항목도 양호로 표시 (실제 값은 그대로 남김)
+        if [[ $final == pass && $result != pass && $key != users.* ]]; then
+            observed="$observed -> $why"
+            expected="PAM 또는 파일 권한 중 하나로 제한 (현재 항목 기준: $expected)"
+            result=pass
+        elif [[ $final == pass && $result != pass ]]; then
+            result=pass
+        elif [[ $final == manual && $result == fail ]]; then
+            result=manual                # 다른 방식을 확인해야 하므로 아직 취약 확정이 아님
+        fi
+        cce_record "$key" "${NOTES[i+1]}" "$expected" "$observed" "$result"
     done
-fi
+}
 
-cce_finish "$status" "$reason" "$summary" || exit 2
-exit "$code"
+cce_run_check "$@"

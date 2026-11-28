@@ -1,165 +1,85 @@
 #!/usr/bin/env bash
-# /U-05.sh
-# U-05 root 이외의 UID가 '0' 금지 - 점검 전용(Linux, Solaris, AIX, HP-UX). 설정은 바꾸지 않음
-# 양호: root 계정과 동일한 UID(0)를 갖는 계정이 없음
-# 취약: root 계정과 동일한 UID(0)를 갖는 계정이 있음
-# 점검 대상: /etc/passwd 3번째 필드, getent 로 조회되는 계정(NIS/LDAP 등)
-# 결과: JSON 한 줄 (표준 출력, status/result 는 pass|fail)
-# 종료 코드: 0=양호, 1=취약, 2=수동확인(또는 실행 오류)
-# 수동확인은 JSON 에서 fail 이며 reason_code 로 구분
-# 필요: bash 4 이상, python3 / 실행: sudo bash U-05.sh
-set -u
-export PATH="$PATH:/usr/sbin:/sbin"
-[ -d /usr/xpg4/bin ] && PATH=/usr/xpg4/bin:$PATH
+# /check/U-05.sh
+# U-05 root 이외의 UID '0' 금지
+#
+# 컴퓨터는 계정을 이름이 아니라 번호(UID)로 구분. 0번은 "대장 번호".
+#               root 말고 다른 계정이 0번을 갖고 있으면 대장이 두 명이 되는 셈이라 위험.
+# [양호] UID 0 인 계정은 root 하나
+# [실행] sudo bash check/U-05.sh      (확인만 하고 아무것도 바꾸지 않아요)
+# [종료 코드] 0=양호  1=취약  2=사람이 직접 확인해야 함
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts || exit 2
+
+cce_title='root 이외의 UID 0 금지'
 ETC=${ETC_DIR:-/etc}
 
-# ---------- 출력 함수 ----------
-cce_facts=()
+add() { printf -v "$1" '%s' "${!1:+${!1},}$2"; }   # 이름을 쉼표로 이어 붙이기
 
-cce_normalize_result() {
-    case "${1,,}" in
-        pass|met) printf '%s\n' pass ;;
-        *) printf '%s\n' fail ;;
-    esac
-}
-
-cce_fact() {
-    (( $# == 5 )) || return 2
-    cce_facts+=("$1" "$2" "$3" "$4" "$(cce_normalize_result "$5")")
-}
-
-cce_finish() {
-    local filename=${0##*/} utf8
-    # 한글 출력에 사용할 UTF-8 로케일 (OS 마다 이름이 다름)
-    utf8=$(locale -a 2>/dev/null | grep -iE '^(C|en_US|ko_KR)\.utf-?8$' | head -n 1)
-    # -I: 현재 폴더의 json.py 등을 불러오지 않음
-    LC_ALL=${utf8:-C.UTF-8} python3 -I - "${filename%.sh}" "$(cce_normalize_result "$1")" "$2" "$3" "${cce_facts[@]}" <<'PY'
-import json
-import sys
-
-code, status, reason, summary, *values = sys.argv[1:]
-fields = ("key", "source", "expected", "observed", "result")
-width = len(fields)
-items = [
-    dict(zip(fields, values[i:i + width]))
-    for i in range(0, len(values), width)
-]
-
-print(json.dumps({
-    "schema_version": 1,
-    "code": code,
-    "status": status,
-    "reason_code": reason,
-    "evidence": summary,
-    "evidence_items": items,
-}, ensure_ascii=False))
-PY
-}
-
-# ---------- 판정 기록 ----------
-VULN=""
-MANUAL=""
-
-# record key source expected observed result(pass|fail|manual)
-record() {
-    cce_fact "$@"
-    case "$5" in
-        fail)   VULN="${VULN:+$VULN; }$1: $4" ;;
-        manual) MANUAL="${MANUAL:+$MANUAL; }$1: $4" ;;
-    esac
-}
-
-# 계정 목록에 이름 추가: add 변수명 계정
-add() { printf -v "$1" '%s' "${!1:+${!1},}$2"; }
-
-# UID 문자열이 0 인지 확인 (00, +0, 앞쪽 공백도 0 으로 해석될 수 있음)
+# 번호가 0 인지 확인 (00, +0, 앞에 빈칸이 있어도 0 으로 읽힐 수 있음)
 is_uid_zero() { [[ $1 =~ ^[[:space:]]*\+?0+$ ]]; }
 
+# 점검 1: 이 컴퓨터의 계정 명단(passwd)
 check_passwd() {
-    local src="$ETC/passwd" line user pw uid rest total=0 root_lines=0
-    local extra="" bad="" nis="" root_uid=""
-    local expected="UID 0 계정은 root 하나"
-    if [ ! -f "$src" ] || [ ! -r "$src" ]; then
-        record passwd.file "$src" "읽기 가능" "파일 없음 또는 읽을 수 없음" manual
+    local src=$ETC/passwd line user pw uid rest total=0 root_lines=0 root_uid= extra= bad= nis=
+    local expected='UID 0 계정은 root 하나'
+    if [[ ! -f $src || ! -r $src ]]; then
+        cce_record passwd.file "$src" '읽기 가능' '파일 없음 또는 읽을 수 없음' manual
         return
     fi
-    while IFS= read -r line || [ -n "$line" ]; do
-        line=${line#"${line%%[![:space:]]*}"}          # 앞쪽 공백 제거
-        case "$line" in ""|\#*) continue ;; esac
-        IFS=: read -r user pw uid rest <<<"$line"
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line#"${line%%[![:space:]]*}"}                 # 앞쪽 빈칸 지우기
+        case "$line" in ''|\#*) continue ;; esac
+        IFS=: read -r user pw uid rest <<< "$line"            # : 로 나눠 읽기
         case "$user" in +*|-*) add nis "$user"; continue ;; esac
         total=$((total + 1))
-        if [ "$user" = root ]; then root_lines=$((root_lines + 1)); root_uid=$uid; fi
+        if [[ $user == root ]]; then root_lines=$((root_lines + 1)); root_uid=$uid; fi
         if is_uid_zero "$uid"; then
-            [ "$user" = root ] || add extra "${user:-(이름 없음)}"
+            [[ $user == root ]] || add extra "${user:-(이름 없음)}"
         elif [[ ! $uid =~ ^[0-9]+$ ]]; then
             add bad "${user:-(이름 없음)}"
         fi
-    done <"$src"
+    done < "$src"
 
-    if [ "$total" -eq 0 ]; then
-        record passwd.accounts "$src" "$expected" "계정 없음" manual
+    if (( total == 0 )); then
+        cce_record passwd.accounts "$src" "$expected" '계정 없음' manual
         return
     fi
-    [ -z "$extra" ] || record passwd.extra_uid_zero "$src" "$expected" "root 외 UID 0 계정: $extra" fail
-    [ -z "$bad" ] || record passwd.invalid_uid "$src" "숫자 UID" "UID 형식 오류 계정: $bad" manual
-    [ -z "$nis" ] || record passwd.nis_entry "$src" "로컬 계정" "NIS 항목: $nis" manual
-    if [ "$root_lines" -ne 1 ] || ! is_uid_zero "$root_uid"; then
-        record passwd.root_account "$src" "root 계정 1개, UID 0" \
-            "root 항목 ${root_lines}개, UID: ${root_uid:-없음}" manual
-    elif [ -z "$extra$bad" ]; then
-        record passwd.uid_zero "$src" "$expected" "계정 ${total}개 중 UID 0 은 root 뿐" pass
+    [[ -z $extra ]] || cce_record passwd.extra_uid_zero "$src" "$expected" "root 외 UID 0 계정: $extra" fail
+    [[ -z $bad ]] || cce_record passwd.invalid_uid "$src" '숫자 UID' "UID 형식 오류 계정: $bad" manual
+    [[ -z $nis ]] || cce_record passwd.nis_entry "$src" '로컬 계정' "외부(NIS) 항목: $nis" manual
+    if (( root_lines != 1 )) || ! is_uid_zero "$root_uid"; then
+        cce_record passwd.root_account "$src" 'root 계정 1개, UID 0' "root 항목 ${root_lines}개, UID: ${root_uid:-없음}" manual
+    elif [[ -z $extra$bad ]]; then
+        cce_record passwd.uid_zero "$src" "$expected" "계정 ${total}개 중 UID 0 은 root 뿐" pass
     fi
 }
 
-# 파일에 없는 계정(NIS, LDAP, SSSD 등)의 UID 0 확인. 실제 /etc 점검 때만 실행
-# 계정 전체 조회를 막아 둔 환경(SSSD 기본값 등)의 원격 계정은 조회되지 않을 수 있음
+# 점검 2: 외부 서버(LDAP 등)에서 오는 계정까지 확인 (실제 /etc 를 점검할 때만)
 check_nss() {
-    [ "$ETC" = /etc ] && command -v getent >/dev/null 2>&1 || return 0
-    local out user pw uid rest extra=""
-    if ! out=$(getent passwd 2>/dev/null) || [ -z "$out" ]; then
-        record nss.query "getent passwd" "조회 성공" "계정 조회 실패" manual
+    [[ $ETC == /etc ]] || return 0
+    local records user pw uid rest extra=
+    if ! records=$(cce_nss_records passwd) || [[ -z $records ]]; then
+        cce_record nss.query 'getent passwd' '조회 성공' '계정 조회 실패' manual
         return
     fi
     while IFS=: read -r user pw uid rest; do
-        case "$user" in ""|root|+*|-*) continue ;; esac
+        case "$user" in ''|root|+*|-*) continue ;; esac
         is_uid_zero "$uid" || continue
-        # /etc/passwd 에서 이미 보고한 계정은 제외
-        awk -F: -v u="$user" '$1 == u && $3 ~ /^[ \t]*[+]?0+$/ {f=1} END {exit !f}' \
-            "$ETC/passwd" 2>/dev/null && continue
-        case ",$extra," in *",$user,"*) ;; *) add extra "$user" ;; esac
-    done <<<"$out"
-    if [ -n "$extra" ]; then
-        record nss.extra_uid_zero "getent passwd" "UID 0 계정은 root 하나" \
-            "passwd 파일 외 UID 0 계정: $extra" fail
+        # passwd 파일에서 이미 알려 준 계정은 두 번 말하지 않기
+        awk -F: -v u="$user" '$1 == u && $3 ~ /^[ \t]*[+]?0+$/ { f=1 } END { exit !f }' "$ETC/passwd" && continue
+        [[ ,$extra, == *",$user,"* ]] || add extra "$user"
+    done <<< "$records"
+    if [[ -n $extra ]]; then
+        cce_record nss.extra_uid_zero 'getent passwd' 'UID 0 계정은 root 하나' "passwd 파일 외 UID 0 계정: $extra" fail
     else
-        record nss.uid_zero "getent passwd" "추가 UID 0 계정 없음" "추가 계정 없음(조회 가능 범위)" pass
+        cce_record nss.uid_zero 'getent passwd' '추가 UID 0 계정 없음' '추가 계정 없음(조회 가능 범위)' pass
     fi
 }
 
-command -v python3 >/dev/null 2>&1 || { echo "python3 필요" >&2; exit 2; }
+cce_check() {
+    cce_root || return
+    check_passwd
+    check_nss
+}
 
-if [ "$(id -u)" -ne 0 ]; then
-    cce_fact privilege.root "id -u" "0" "$(id -u)" manual
-    cce_finish manual NOT_ROOT "root 권한 필요: sudo bash $0"
-    exit 2
-fi
-
-OS=$(uname -s)
-case "$OS" in
-    Linux|SunOS|AIX|HP-UX) check_passwd; check_nss ;;
-    *) record os.type "uname -s" "Linux, SunOS, AIX, HP-UX" "$OS" manual ;;
-esac
-
-# ---------- 결과 출력 (취약 > 수동확인 > 양호) ----------
-if [ -n "$VULN" ]; then
-    status=fail reason=EXTRA_UID_ZERO_ACCOUNT code=1 summary="취약 항목: $VULN"
-elif [ -n "$MANUAL" ]; then
-    status=manual reason=MANUAL_REVIEW_REQUIRED code=2 summary="확인 필요: $MANUAL"
-else
-    status=pass reason=NO_EXTRA_UID_ZERO code=0
-    summary="root 외에 UID 0 인 계정이 없음"
-fi
-
-cce_finish "$status" "$reason" "$summary" || exit 2
-exit "$code"
+cce_run_check "$@"
