@@ -136,3 +136,63 @@ cce_service_present() {
     # 세 배열의 항목 수를 합산해 서비스 사용 흔적이 있는지 판단한다.
     (( ${#service_active[@]} + ${#service_enabled[@]} + ${#service_sockets[@]} > 0 ))
 }
+
+# inetd와 xinetd의 로컬 설정에서 지정한 서비스의 활성 항목을 확인한다.
+cce_legacy_services() {
+    local etc=$1 names=$2 key=$3 verdict=$4 file state
+    local expected='대상 서비스 비활성'
+    for file in "$etc/inetd.conf" "$etc"/inetd.d/*.conf; do
+        [[ -e $file || -L $file ]] || continue
+        if [[ ! -f $file ]] || ! state=$(cce_cmd awk -v names="$names" '
+            { sub(/#.*/, ""); split($1, service, "/") }
+            service[1] ~ "^(" names ")$" { enabled=1 }
+            $1 == ".include" || $1 == "include" { review=1 }
+            END { if (enabled) print "enabled"; else if (review) print "review" }
+        ' "$file"); then
+            cce_manual "$key.inetd" "$file" 'inetd 설정을 읽지 못했습니다.'
+        elif [[ $state == enabled ]]; then
+            cce_record "$key.inetd" "$file" "$expected" '대상 항목이 주석 처리되지 않음' "$verdict"
+        elif [[ $state == review ]]; then
+            cce_manual "$key.inetd" "$file" '추가로 포함된 설정을 확인하세요.'
+        fi
+    done
+
+    for file in "$etc/xinetd.conf" "$etc"/xinetd.d/*; do
+        [[ -e $file || -L $file ]] || continue
+        if [[ $file == "$etc"/xinetd.d/* && ${file##*/} == *.* ]]; then
+            continue
+        fi
+        if [[ ! -f $file ]] || ! state=$(cce_cmd awk -v names="$names" -v directory="$etc/xinetd.d" '
+            { sub(/#.*/, "") }
+            $1 == "include" || ($1 == "includedir" && $2 != directory) { review=1 }
+            $1 == "service" {
+                name=$2
+                sub(/\{.*/, "", name)
+                if (target) review=1
+                target=(name ~ "^(" names ")$")
+                disable=""
+                if (target && $0 !~ /^[[:space:]]*service[[:space:]]+[^[:space:]{}]+[[:space:]]*(\{[[:space:]]*)?$/) review=1
+                next
+            }
+            target && /^[[:space:]]*disable[[:space:]]*=[[:space:]]*(yes|no)[[:space:]]*$/ {
+                if (disable != "") review=1
+                disable=$NF
+            }
+            target && /^[[:space:]]*}[[:space:]]*$/ {
+                if (disable == "no") enabled=1
+                if (disable == "") review=1
+                target=0
+            }
+            END {
+                if (review || target) print "review"
+                else if (enabled) print "enabled"
+            }
+        ' "$file"); then
+            cce_manual "$key.xinetd" "$file" 'xinetd 설정을 읽지 못했습니다.'
+        elif [[ $state == enabled ]]; then
+            cce_record "$key.xinetd" "$file" "$expected" '대상 서비스에 disable = no 설정' "$verdict"
+        elif [[ $state == review ]]; then
+            cce_manual "$key.xinetd" "$file" '기본값, 포함 파일 또는 복합 설정을 확인하세요.'
+        fi
+    done
+}
