@@ -4,6 +4,8 @@
 #
 # NFS 서비스가 활성화됐는지 확인하고 현재 공유나 마운트를 살펴봐요.
 # [양호] 불필요한 NFS 관련 서비스가 비활성화된 상태
+# [취약] --unused(NFS 불필요 정책)를 받았는데 NFS 서비스·공유·마운트가 활성 상태
+# [인수] --unused  NFS를 업무에 쓰지 않는 서버. 없으면 활성 NFS는 업무 필요성 수동 확인으로 남긴다.
 # [기준] 2026 KISA 상세가이드 86~87쪽
 # [실행] sudo bash check/U-39.sh
 # [종료 코드] 0=양호  1=취약  2=수동 확인 또는 실행 오류
@@ -11,10 +13,16 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 2
 
 cce_title='불필요한 NFS 서비스 비활성화'
+readonly cce_usage='[--unused]'
 
 cce_check() {
     local names='nfs|nfs-server|nfs-kernel-server|nfsd|nfs-mountd|nfs-idmapd|rpc\.(mountd|nfsd|statd|idmapd)|rpc-(mountd|statd|statd-notify|idmapd)'
-    local exports mounts mount_status=0
+    local exports mounts mount_status=0 unused=false
+    case $#:${1-} in
+        0:) ;;
+        1:--unused) unused=true ;;
+        *) cce_manual check arguments '사용법: --unused' invalid_arguments; return ;;
+    esac
     cce_network boot && cce_service "$names" 'tcp|udp' 2049 || return
 
     # 대상 마운트가 없으면 findmnt는 1을 반환해요.
@@ -28,6 +36,12 @@ cce_check() {
         return
     fi
 
+    if [[ $unused == true ]]; then
+        # NFS를 쓰지 않는 서버이므로 관련 데몬·공유·마운트가 하나라도 있으면 취약이다.
+        cce_record nfs.service 'systemctl, ss, findmnt' '불필요한 NFS 서비스 비활성(NFS 미사용 서버)' \
+          "활성 NFS 유닛·리스너${mounts:+, 마운트: ${mounts//$'\n'/ }} 있음" fail
+        return
+    fi
     if [[ -n $mounts ]]; then
         cce_manual nfs.usage findmnt 'NFS 클라이언트 마운트가 있습니다. 업무상 사용 여부와 관련 데몬을 확인하세요.'
     elif ! exports=$(cce_cmd exportfs -v); then

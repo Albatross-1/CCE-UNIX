@@ -6,17 +6,28 @@
 # [취약] check/U-09.conf 에 "remove 그룹이름" 으로 적은 그룹이 남아 있음
 # [직접 확인] 일반 그룹 번호(GID_MIN 이상)인데 계정이 없는 그룹, 그룹이 없는 번호를 쓰는 계정
 #             (앞으로 쓸 그룹이면 U-09.conf 에 "allow 그룹이름")
+# [인수] --allow 그룹,그룹  계정이 없어도 유지할 승인 그룹 목록(mgmt 기준값). 주면 승인되지 않은 빈 그룹과
+#        그룹이 없는 GID 를 쓰는 계정을 취약으로 판정한다. (KISA 2026 가이드 U-09)
 # [실행] sudo bash check/U-09.sh      (확인만 하고 아무것도 바꾸지 않아요)
 # [종료 코드] 0=양호  1=취약  2=사람이 직접 확인해야 함
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts config || exit 2
 
 cce_title='계정 없는 그룹 제거'
+readonly cce_usage='[--allow 그룹,그룹]'
 ETC=${ETC_DIR:-/etc}
 CONF=${U09_CONF:-"$(dirname -- "${BASH_SOURCE[0]}")/U-09.conf"}
 
 add() { printf -v "$1" '%s' "${!1:+${!1},}$2"; }
 in_list() { grep -Fxq -- "$1" <<< "$2"; }
+
+# --allow 값(쉼표 목록)을 줄 단위 목록으로 바꾼다. 형식이 틀리면 1을 반환한다.
+parse_allow() {
+    # 빈 문자열은 "승인 대상 없음"이다.
+    [[ -z $1 ]] && return 0
+    [[ $1 =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]] || return 1
+    tr ',' '\n' <<< "$1"
+}
 
 # 그룹마다 "이름 번호 used(사람 있음)/empty(비어 있음)" 를 출력
 group_usage() {
@@ -31,12 +42,19 @@ group_usage() {
 cce_check() {
     cce_root || return
     local group_file=$ETC/group passwd_file=$ETC/passwd file min allow remove name gid kind
-    local listed= empty= orphan= nis=
+    local listed= empty= orphan= nis= verdict=manual
+    case $#:${1-} in
+        0:) ;;
+        2:--allow) allow=$(parse_allow "$2") && verdict=fail ||
+            { cce_manual check arguments '사용법: --allow 그룹,그룹' invalid_arguments; return; } ;;
+        *) cce_manual check arguments '사용법: --allow 그룹,그룹' invalid_arguments; return ;;
+    esac
+    local approved=${allow-}
     for file in "$group_file" "$passwd_file"; do
         [[ -r $file ]] || { cce_record "file.${file##*/}" "$file" '읽기 가능' '파일 없음 또는 읽을 수 없음' manual; return; }
     done
     min=$(cce_login_defs_number "$ETC/login.defs" GID_MIN 1000)
-    allow=$(cce_config_word_values "$CONF" allow)
+    allow=$(cce_config_word_values "$CONF" allow)${approved:+$'\n'$approved}
     remove=$(cce_config_word_values "$CONF" remove)
 
     while read -r name gid kind; do
@@ -52,8 +70,8 @@ cce_check() {
         "$group_file" "$passwd_file" | paste -s -d ',' -)
 
     [[ -z $listed ]] || cce_record group.remove_listed "$CONF" '삭제 지정 그룹 없음' "남아 있는 삭제 지정 그룹: $listed" fail
-    [[ -z $empty ]] || cce_record group.empty "$group_file" '계정 없는 일반 그룹 없음' "계정 없는 그룹: $empty" manual
-    [[ -z $orphan ]] || cce_record group.missing_gid "$passwd_file" '모든 기본 GID 의 그룹 있음' "그룹이 없는 GID 를 쓰는 계정: $orphan" manual
+    [[ -z $empty ]] || cce_record group.empty "$group_file" '계정 없는 일반 그룹 없음' "계정 없는 그룹: $empty" "$verdict"
+    [[ -z $orphan ]] || cce_record group.missing_gid "$passwd_file" '모든 기본 GID 의 그룹 있음' "그룹이 없는 GID 를 쓰는 계정: $orphan" "$verdict"
     if grep -q '^[+-]' "$group_file"; then nis=1; cce_record group.nis "$group_file" '로컬 그룹' '외부(NIS) 항목 있음' manual; fi
     [[ -n $listed$empty$orphan$nis ]] ||
         cce_record group.review "$group_file (GID >= $min)" '불필요한 그룹 없음' '계정 없는 일반 그룹 없음' pass

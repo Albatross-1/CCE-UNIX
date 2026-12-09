@@ -5,7 +5,9 @@
 # 로그인해 놓고 자리를 비우면 다른 사람이 쓸 수 있어서
 #               일정 시간 아무것도 안 하면 자동으로 로그아웃되는지 확인.
 # [양호] bash/sh: TMOUT=1~600(초) 와 export,  csh 가 설치돼 있으면 autologout=1~10(분)
-# [직접 확인] 값이 서로 다름, 해석 불가, export 없음, 개인 설정에서 더 길게 바꿈
+# [취약] 설정 없음, 600초 초과·0 값이 하나라도 있음, export 없음, 개인 설정에서 600초보다 길게 바꿈
+#        (KISA 2026 가이드 U-12: Session Timeout 600초 이하, LINUX 예시 TMOUT=600 + export TMOUT)
+# [직접 확인] 변수 등 숫자가 아닌 값만 섞여 있어 해석할 수 없음
 # [실행] sudo bash check/U-12.sh      (확인만 하고 아무것도 바꾸지 않음)
 # [종료 코드] 0=양호  1=취약  2=사람이 직접 확인해야 함
 
@@ -47,8 +49,11 @@ judge() {
     JUDGE=pass
     if (( $# == 0 )); then JUDGE=fail; cce_record "$key" "$ETC" "$expected" '설정 없음' fail
     elif [[ -z $good$odd ]]; then JUDGE=fail; cce_record "$key" "$ETC" "$expected" "기준 초과 또는 0: $over" fail
-    elif [[ -n $over$odd ]]; then
-        JUDGE=manual; cce_record "$key" "$ETC" "$expected" "적용 값 확인 필요: $good${good:+,}$over${over:+,}$odd" manual
+    elif [[ -n $over ]]; then
+        # 가이드 기준은 600초 이하이므로 기준을 넘는 값이 한 곳이라도 있으면 미충족이다.
+        JUDGE=fail; cce_record "$key" "$ETC" "$expected" "기준 초과 또는 0 포함: $over${good:+ (기준 이내: $good)}" fail
+    elif [[ -n $odd ]]; then
+        JUDGE=manual; cce_record "$key" "$ETC" "$expected" "숫자가 아닌 값 확인 필요: $good${good:+,}$odd" manual
     else cce_record "$key" "$ETC" "$expected" "$good" pass; fi
 }
 
@@ -68,7 +73,7 @@ check_sh() {
     done
     judge session.tmout 600 'TMOUT 1~600' "${items[@]}"
     if [[ $JUDGE == pass ]] && (( exported == 0 )); then
-        cce_record session.export "$ETC/profile" 'export TMOUT' 'export 없음' manual
+        cce_record session.export "$ETC/profile" 'export TMOUT' 'export 없음' fail
     fi
 }
 
@@ -103,7 +108,7 @@ check_user_files() {
             done < <(tmout_values "$file")
         done
     done < "$ETC/passwd"
-    [[ -z $bad ]] || cce_record session.user_override '사용자 설정 파일' 'TMOUT 을 늘리지 않음' "$bad" manual
+    [[ -z $bad ]] || cce_record session.user_override '사용자 설정 파일' 'TMOUT 을 늘리지 않음' "$bad" fail
 }
 
 cce_check() {

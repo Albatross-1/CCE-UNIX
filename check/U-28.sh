@@ -4,6 +4,8 @@
 #
 # 서버에 접속할 수 있는 출발지 주소와 목적지 포트가 제한돼 있는지 확인해요.
 # [양호] 허용할 출발지 IP와 목적지 포트가 지정되고 나머지 접속은 기본 차단
+# [인수] --strict  호스트 방화벽으로 제한하는 정책(mgmt 기준값). 주면 활성 UFW 정책이 없거나 기본 차단·
+#        IP·포트 지정이 안 된 경우를 취약으로 판정한다. (KISA 2026 가이드 U-28: 접속 IP·포트 제한 미설정 시 취약)
 # [기준] 2026 KISA 상세가이드 56~60쪽
 # [실행] sudo bash check/U-28.sh
 # [종료 코드] 0=양호  1=취약  2=수동 확인 또는 실행 오류
@@ -11,10 +13,16 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux ip || exit 2
 
 cce_title='접속 IP 및 포트 제한'
+readonly cce_usage='[--strict]'
 
 cce_check() {
     local rules destination source line port first last address_key
-    local restricted=0 broad=0 unknown=0 default_block=false
+    local restricted=0 broad=0 unknown=0 default_block=false verdict=manual
+    case $#:${1-} in
+        0:) ;;
+        1:--strict) verdict=fail ;;
+        *) cce_manual check arguments '사용법: --strict' invalid_arguments; return ;;
+    esac
     local expected='기본 인바운드 차단, 허용 규칙에 출발지 IP 및 목적지 포트 지정'
     local inbound='^([[:space:]]*)(.+)[[:space:]]+(ALLOW|LIMIT)[[:space:]]+IN[[:space:]]+(.+)$'
     local endpoint='^([0-9]{1,5})(:([0-9]{1,5}))?(/(tcp|udp))?( \(v6\))?$'
@@ -22,6 +30,10 @@ cce_check() {
 
     # UFW의 현재 적용 상태를 읽어요. 다른 방화벽의 규칙은 직접 확인해야 해요.
     if ! rules=$(cce_cmd ufw status verbose) || [[ $rules != 'Status: active'$'\n'* ]]; then
+        if [[ $verdict == fail ]]; then
+            cce_record firewall.policy 'ufw status verbose' "$expected" '활성 UFW 정책 없음(호스트 접속 IP·포트 제한 미설정)' fail
+            return
+        fi
         cce_manual firewall.policy 'ufw status verbose' '활성 UFW 정책을 확인하지 못했습니다. firewalld, nftables/iptables, TCP Wrapper 등의 적용 정책을 확인하세요.'
         return
     fi
@@ -71,6 +83,9 @@ cce_check() {
     # 예외 차단 규칙이나 정책을 함께 검토해야 하는 구성은 수동 확인으로 남겨요.
     if [[ $default_block == true ]] && (( restricted > 0 && broad == 0 && unknown == 0 )); then
         cce_record firewall.policy UFW "$expected" "기본 인바운드 차단, IP·포트 제한 규칙 ${restricted}개" pass
+    elif [[ $verdict == fail ]] && { [[ $default_block != true ]] || (( broad > 0 )); }; then
+        # 기본 차단이 없거나 전체 출발지·전체 포트 허용 규칙이 있으면 제한되지 않은 것이다.
+        cce_record firewall.policy UFW "$expected" "기본 인바운드 차단=$default_block, 넓은 허용=${broad}개, IP·포트 제한=${restricted}개" fail
     else
         cce_manual firewall.policy UFW "기본 인바운드 차단=$default_block, IP·포트 제한=${restricted}개, 넓은 허용=${broad}개, 추가 확인=${unknown}개. 규칙 순서와 다른 방화벽 정책을 확인하세요."
     fi
