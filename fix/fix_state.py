@@ -139,6 +139,23 @@ def main():
                 raise ValueError(f"백업 중 파일이 바뀌었습니다: {path}")
         records.append({"path": filename, "before": before, "payload": payload, "metadata_only": kind == "metadata"})
         save(root, data)
+    elif action == "metadata":
+        _, _, filename, uid, mode = args
+        entry, = (item for item in records if item["path"] == filename and item["metadata_only"])
+        path = Path(filename)
+        before = entry["before"]
+        if fingerprint(path) != before or before is None:
+            raise ValueError(f"백업 이후 대상 파일이 바뀌었습니다: {path}")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if [info.st_dev, info.st_ino] != before[:2]:
+                raise ValueError(f"변경 대상이 바뀌었습니다: {path}")
+            if info.st_uid != int(uid):
+                os.fchown(fd, int(uid), -1)
+            os.fchmod(fd, int(mode, 8) & before[4])
+        finally:
+            os.close(fd)
     elif action == "seal":
         for entry in records:
             entry["after"] = fingerprint(Path(entry["path"]))
