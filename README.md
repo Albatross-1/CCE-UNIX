@@ -99,7 +99,8 @@ read -r uid gid mode <<< "$metadata"
 ```bash
 sudo bash check/U-01.sh                  # 점검
 sudo bash fix/U-01-fix.sh --dry-run      # 변경 예정 내용 확인 (변경 없음)
-sudo bash fix/U-01-fix.sh                # 조치
+sudo bash fix/U-01-fix.sh --apply --accept-access-impact
+sudo bash fix/U-01-fix.sh --rollback --backup-id "$backup_id"
 ```
 
 ### 점검 항목
@@ -120,13 +121,14 @@ sudo bash fix/U-01-fix.sh                # 조치
 | U-12 | 세션 종료 시간 설정 | `TMOUT` 1~600초와 `export`, csh 설치 시 `autologout` 1~10분 |
 | U-13 | 안전한 비밀번호 암호화 알고리즘 사용 | 저장된 해시, `login.defs`, PAM이 SHA-256, SHA-512 또는 yescrypt |
 
-### 조치 공통 사항
+### 변경 사항
 
-- 모든 조치 스크립트는 `--dry-run`을 지원합니다. 이 옵션은 파일을 바꾸거나 백업을 만들지 않습니다. 변경 예정 내용이 있으면 종료 코드 2, `reason_code`는 `dry_run`입니다.
-- 실제 변경 전에 원본을 `/root/U01_backup_날짜_시간_번호` 형식의 폴더에 백업합니다. 설정 변경 중 실패하면 복구를 시도합니다. 적용에 성공한 뒤의 재점검 `fail`은 자동 복구하지 않습니다.
-- 변경 후 같은 번호의 점검 스크립트를 다시 실행합니다. 조치의 종료 코드 0은 재점검 통과, 1은 중단·실패·남은 항목 있음, 2는 dry-run입니다.
-- `fix/fix_common.sh`는 조치 스크립트가 함께 쓰는 파일이므로 직접 실행하지 않고, `fix/` 디렉터리에 함께 둡니다.
-- 비밀번호 변경 등 계정 작업은 자동 복구되지 않습니다. 로그인 설정을 바꾸는 항목(U-01~U-03, U-06, U-13)은 별도의 root 터미널을 열어 둔 상태에서 실행합니다.
+- 인자를 생략하거나 `--dry-run`을 지정하면 변경 계획을 확인합니다. 실제 조치는 `--apply`를 지정할 때만 실행합니다. U-01·03·06은 `--accept-access-impact`, U-18은 `--accept-shadow-group-impact`가 필요합니다.
+- 적용 전에 `/var/backups/kisa/<항목>/<백업-ID>/`에 원본과 명세를 보관합니다. 백업 경로는 `--backup-root`로 지정할 수 있습니다. `--rollback --backup-id <백업-ID>`로 복구하며, 적용 이후 설정이 바뀌면 복구를 거부합니다.
+- 적용 뒤 같은 항목의 `check/`를 실행합니다. JSON과 종료 코드를 함께 확인하며 재점검에 실패하면 백업으로 복구를 시도합니다. 복구 후에는 원래 판정이 다시 나타날 수 있습니다.
+- stdout은 한 줄 JSON입니다. `contract_version: 2`와 `operation`, `outcome`, `backup_id`, `before`, `after`, `rollback`을 기록합니다. `--contract-version`은 버전 번호를 출력합니다.
+- 종료 코드 `0`은 정상 완료, `1`은 재점검 미충족, `2`는 인자·동의·전제조건 거부, `3`은 실행 또는 복구 오류입니다. 변경 예정이 있는 미리보기도 정상 완료하면 `0`입니다.
+- 실행에는 Bash와 Python 3가 필요합니다. `fix_common.sh`와 `fix_state.py`를 `fix/`에 함께 둡니다. 로그인 설정을 조치할 때는 별도의 관리자 세션을 열어 둡니다.
 
 ### 항목별 참고
 

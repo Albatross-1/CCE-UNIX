@@ -1,204 +1,240 @@
-# /fix/fix_common.sh
-# 조치(fix) 스크립트 12개가 함께 쓰는 "공통 도구 상자"예요. 직접 실행하지 않아요.
-#
-# 모든 조치 스크립트는 같은 순서로 움직여요.
-#   1) fix_plan  : 무엇을 바꿀지 계획 (아직 아무것도 안 바꿈)
-#   2) --dry-run 이면 계획만 보여 주고 끝
-#   3) fix_apply : 원본을 백업한 뒤 변경. 중간에 실패하면 백업으로 자동 복구
-#   4) 점검 스크립트(check/U-XX.sh)를 다시 실행해 결과 확인
-#   5) 결과를 JSON 한 줄로 출력
-#
-# 각 스크립트가 준비할 것: CODE, TITLE, GOAL, TARGET, fix_plan, fix_apply
-#   선택: fix_option(추가 옵션 처리), fix_undo(파일 복구 외에 되돌릴 작업)
-
-# 이 파일이 있는 폴더를 기준으로 팀 공통 함수를 불러와요.
-FIX_DIR=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 2
+# Shared contract for fix/U-XX-fix.sh. Control scripts provide fix_plan and fix_apply.
+FIX_DIR=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 3
 CHECK_DIR=$FIX_DIR/../check
-source "$CHECK_DIR/lib/load.sh" result linux accounts config || exit 2
+source "$CHECK_DIR/lib/load.sh" result linux accounts config || exit 3
 
-set -euo pipefail       # 오류가 나면 바로 멈추기 (조치는 조심해야 하니까요)
+set -euo pipefail
 ETC=${ETC_DIR:-/etc}
+STATE=$FIX_DIR/fix_state.py
+OPERATION=dry-run
+OUTCOME=rejected
+REASON=invalid_request
+ROLLBACK=not_requested
+EXIT_STATUS=2
+CHANGED=false
+DRY=1
+APPLIED=0
+COMMITTED=0
+NOT_RELOADED=0
+BACKUP_ID=
+BEFORE=
+AFTER=
+MESSAGES=()
+CHANGES=()
+SAVED=()
+TEMPS=()
+LOCKS=()
 
-# ---------- 상태를 기억하는 상자들 ----------
-RESULT='실패'           # 성공 / 실패 / 미실행(dry-run)
-RECHECK=               # 재점검 결과 (pass / fail)
-DRY=0                  # 1 이면 연습 모드
-APPLIED=0              # 1 이면 파일을 바꾸기 시작함 (실패하면 복구 대상)
-COMMITTED=0            # 1 이면 되돌리지 않기로 확정함
-RESTORED=false         # 복구에 성공했는지
-NOT_RELOADED=0         # 서비스에 새 설정을 알려 주지 못했는지
-MESSAGES=()            # 사람에게 알려 줄 말
-CHANGES=()             # 바꿀(바꾼) 내용
-SAVED=()               # 백업한 파일
-CREATED=()             # 원래 없었던 파일 (복구할 때 삭제)
-TEMPS=()               # 임시 파일 (끝나면 삭제)
-LOCKS=()               # 잠금 파일 (끝나면 삭제)
-
-log() { MESSAGES+=("$*"); }                    # 결과에 남길 말 추가
-die() { log "[중단] $*"; exit 1; }             # 말을 남기고 멈추기
-say() { printf '%s\n' "$*" >&2; }              # 화면에 바로 보여 주기
-
-# 임시 파일 만들기. 만든 경로는 REPLY 에 담겨요.
+log() { MESSAGES+=("$*"); }
+die() { log "[중단] $*"; exit "$EXIT_STATUS"; }
+say() { printf '%s\n' "$*" >&2; }
 make_temp() { REPLY=$(mktemp "$@") || die '임시 파일 생성 실패'; TEMPS+=("$REPLY"); }
 
-# 바꾸기 전에 원본을 백업해요.
+state() { python3 "$STATE" "$@"; }
 backup_file() {
-    if [[ -f $1 ]]; then
-        cp -p "$1" "$BACKUP/${#SAVED[@]}_${1##*/}" || die "백업 실패: $1"
-        SAVED+=("$1")
-    else
-        CREATED+=("$1")
-    fi
+    local file=$1 name=${2:-${#SAVED[@]}_${1##*/}}
+    state backup "$BACKUP" "$CODE" "$file" "$name" "${3:-file}" || die "백업 실패: $file"
+    SAVED+=("$file")
 }
 
-# 파일의 보안 꼬리표(SELinux)를 원래대로 맞추기
 relabel() { ! command -v restorecon >/dev/null 2>&1 || restorecon "$@" >&2 || true; }
-
-# 임시 파일을 진짜 파일 자리에 넣기 (권한·주인은 원본과 같게 미리 만들어 둬야 해요)
 replace_file() { APPLIED=1; mv -f "$1" "$2" || die "교체 실패: $2"; relabel "$2"; }
 
-# 다른 계정 관리 명령과 동시에 파일을 고치지 않도록 잠그기
 lock_accounts() {
     (set -o noclobber; printf '%s' "$$" > "$ETC/$1.lock") 2>/dev/null ||
         die "$ETC/$1.lock 이 있어요: 다른 계정 작업이 끝난 뒤 실행하세요"
     LOCKS+=("$ETC/$1.lock")
 }
 
-# 백업해 둔 파일로 되돌리기
-restore() {
-    local ok=true i file
-    for ((i = 0; i < ${#SAVED[@]}; i++)); do
-        file=${SAVED[i]}
-        cmp -s "$BACKUP/${i}_${file##*/}" "$file" && continue     # 안 바뀐 파일은 건너뛰기
-        cp -p "$BACKUP/${i}_${file##*/}" "$file" || ok=false
-        relabel "$file"
-    done
-    for file in "${CREATED[@]}"; do rm -f "$file" || ok=false; done
-    if declare -F fix_undo >/dev/null; then fix_undo || ok=false; fi
-    RESTORED=$ok
-    if [[ $ok == true ]]; then log '[복구] 원래 설정으로 되돌림'
-    else log "[복구 실패] $BACKUP 백업으로 직접 복구 필요"; fi
-}
-
-cleanup() {
-    local file
-    for file in "${TEMPS[@]}" "${LOCKS[@]}"; do rm -f "$file"; done
-}
-
-# ---------- 점검 결과 읽기 ----------
-# 점검 스크립트 실행. CHECK_OUT(JSON 전체), CHECK_STATUS(pass/fail)를 채워요.
 run_check() {
-    local script=$CHECK_DIR/$CODE.sh pattern='"status":"(pass|fail)"'
-    [[ -f $script ]] || die "점검 불가: $script 없음"
-    CHECK_OUT=$(bash "$script") || true
-    [[ $CHECK_OUT =~ $pattern ]] || die '점검 결과를 읽지 못함'
-    CHECK_STATUS=${BASH_REMATCH[1]}
+    local raw rc=0
+    raw=$(timeout 60 bash "$CHECK_DIR/$CODE.sh") || rc=$?
+    CHECK_OUT=$(printf '%s' "$raw" | state check "$CODE" "$rc") || return 3
+    CHECK_STATUS=$(printf '%s' "$CHECK_OUT" | state status) || return 3
+    CHECK_RC=$rc
 }
 
-# 점검 결과의 근거를 "이름<탭>확인값<탭>pass/fail" 줄로 바꿔요.
-check_items() {
-    local rest=$CHECK_OUT key value result
-    local text='"(([^"\\]|\\.)*)"'
-    local pattern="\\{\"key\":$text,\"source\":$text,\"expected\":$text,\"observed\":$text,\"result\":\"(pass|fail)\"\\}"
-    while [[ $rest =~ $pattern ]]; do
-        rest=${rest#*"${BASH_REMATCH[0]}"}
-        key=${BASH_REMATCH[1]} value=${BASH_REMATCH[7]} result=${BASH_REMATCH[9]}
-        value=${value//\\\"/\"}
-        value=${value//\\\\/\\}
-        printf '%s\t%s\t%s\n' "$key" "$value" "$result"
-    done
+check_items() { printf '%s' "$CHECK_OUT" | state items; }
+
+# Persist side effects that the existing per-control file backups do not cover.
+backup_side_effects() {
+    case $CODE in
+        U-01)
+            local unit
+            for unit in sshd ssh; do
+                if systemctl is-active --quiet "$unit"; then
+                    printf '%s\n' "$unit" > "$BACKUP/ssh-unit"
+                    break
+                fi
+            done ;;
+        U-02|U-03)
+            if command -v authselect >/dev/null 2>&1; then
+                authselect current --raw > "$BACKUP/authselect-before"
+            fi ;;
+        U-06)
+            backup_file "$ETC/group" group.state
+            backup_file "$ETC/gshadow" gshadow.state
+            # The existing fix refers to 0_su. These extra records use named payloads.
+            SAVED=() ;;
+    esac
+    case $CODE in
+        U-02|U-13)
+            backup_file "$ETC/shadow" shadow.state
+            backup_file "$ETC/security/opasswd" opasswd.state
+            SAVED=() ;;
+    esac
 }
 
-# ---------- 마지막 결과 출력 (어떻게 끝나든 실행) ----------
+restore() {
+    local kind=$1 unit current feature
+    if [[ $kind == explicit ]]; then state validate "$BACKUP" "$CODE" || return 3; fi
+    if [[ -f $BACKUP/authselect-before ]]; then
+        read -r -a original < "$BACKUP/authselect-before" || return 3
+        current=$(authselect current --raw) || return 3
+        if [[ $current != "${original[*]}" ]]; then
+            feature=with-faillock
+            [[ $CODE != U-02 ]] || feature=with-pwhistory
+            if [[ $current == "${original[*]} $feature" ]]; then
+                authselect disable-feature "$feature" >&2 || return 3
+            else
+                return 3
+            fi
+        fi
+    fi
+    state restore "$BACKUP" "$CODE" "$kind" || return 3
+    if [[ -f $BACKUP/ssh-unit ]]; then
+        read -r unit < "$BACKUP/ssh-unit" || return 3
+        [[ $unit == ssh || $unit == sshd ]] || return 3
+        sshd -t && systemctl reload "$unit" >&2 || return 3
+    fi
+    state restored "$BACKUP" "$CODE" || return 3
+    log '[복구] 원래 설정으로 되돌렸습니다.'
+}
+
 report() {
-    local code=$? status=fail reason i note config=fail restored=fail summary output
+    local rc=$? summary
     trap - EXIT
     set +e
-    if [[ $RESULT == 실패 ]] && (( APPLIED )); then restore; fi
-    cleanup
-    [[ $RESULT != 성공 ]] || config=pass
-    [[ $RESULT != 성공 && $RESTORED != true ]] || restored=pass
-
-    # 어떤 상황으로 끝났는지 이유 코드 정하기
-    if [[ $RESULT == 미실행 ]]; then reason=dry_run; code=2
-    elif [[ $RESULT != 성공 ]]; then
-        if (( EUID != 0 )); then reason=permission_required
-        elif (( COMMITTED && ! APPLIED )); then reason=fix_failed_after_commit
-        elif (( ! APPLIED )); then reason=fix_aborted
-        elif [[ $RESTORED == true ]]; then reason=fix_failed_restored
-        else reason=fix_failed_restore_failed; fi
-    elif [[ -z $RECHECK ]]; then reason=recheck_failed
-    elif (( NOT_RELOADED )); then reason=service_not_reloaded; code=1
-    elif [[ $RECHECK == pass ]]; then
-        status=pass
-        if (( ${#CHANGES[@]} )); then reason=fix_applied; else reason=no_change_needed; fi
-    elif (( ${#CHANGES[@]} )); then reason=fix_applied_items_remaining
-    else reason=manual_action_required; fi
-
-    cce_fact fix.config "$TARGET" "$GOAL" "$RESULT" "$config"
-    if (( ${#SAVED[@]} )); then
-        cce_fact fix.backup "$BACKUP" '백업 생성' '생성' pass
-        note='복구 실패'
-        if [[ $RESULT == 성공 ]]; then note='적용 성공으로 복구 불필요'
-        elif [[ $RESTORED == true ]]; then note='복구 완료'
-        elif (( ! APPLIED )); then note='되돌릴 변경 없음'; restored=pass; fi
-        cce_fact fix.restored "$BACKUP" '실패할 때만 복구' "$note" "$restored"
+    if (( rc && APPLIED )) && [[ $OPERATION == apply ]]; then
+        if restore automatic; then
+            ROLLBACK=restored
+            CHANGED=false
+            OUTCOME=rolled_back
+        else
+            rc=3
+            CHANGED=true
+            ROLLBACK=failed
+            OUTCOME=error
+            REASON=restore_failed
+        fi
     fi
-    for ((i = 0; i < ${#CHANGES[@]}; i++)); do
-        cce_fact "fix.change.$((i + 1))" "$TARGET" "${CHANGES[i]}" "$RESULT" "$config"
-    done
-    [[ -z $RECHECK ]] || cce_fact fix.recheck "check/$CODE.sh" pass "$RECHECK" "$RECHECK"
-
-    summary=$(IFS=';'; printf '%s' "${MESSAGES[*]}")
-    cce_title=$TITLE
-    output=$(cce_finish "$status" "$reason" "$summary") || code=2
-    # 공통 함수는 파일 이름(U-XX-fix)을 code 로 쓰므로 항목 번호만 남겨요.
-    printf '%s\n' "${output/\"code\":\"$CODE-fix\"/\"code\":\"$CODE\"}"
-    exit "$code"
+    local file
+    for file in "${TEMPS[@]}" "${LOCKS[@]}"; do rm -f -- "$file"; done
+    summary=$(IFS=$'\n'; printf '%s' "${MESSAGES[*]}")
+    printf '%s\0' "$BEFORE" "$AFTER" "$summary" "${CHANGES[@]}" |
+        state report "$CODE" "$TITLE" "$OPERATION" "$OUTCOME" "$REASON" "$BACKUP_ID" "$CHANGED" "$ROLLBACK" >&"$REPORT_FD" || rc=3
+    exit "$rc"
 }
 
-# ---------- 전체 진행 순서 ----------
 fix_main() {
-    local change
-    BACKUP="${BACKUP_ROOT:-/root}/${CODE//-/}_backup_$(date +%Y%m%d_%H%M%S)_$$"
+    local requested= consent=0 shadow_consent=0 backup_root=${BACKUP_ROOT:-/var/backups/kisa}
+    exec {REPORT_FD}>&1
     trap report EXIT
-
-    # 옵션 읽기
     while (( $# )); do
-        if [[ $1 == --dry-run ]]; then DRY=1; shift
-        elif declare -F fix_option >/dev/null; then
-            OPTION_USED=1                       # fix_option 이 사용한 단어 수
-            fix_option "$@"
-            shift "$OPTION_USED"
-        else die "알 수 없는 옵션: $1"; fi
+        case $1 in
+            --contract-version)
+                (( $# == 1 )) && [[ -z $requested ]] || die '계약 버전 옵션은 단독으로 실행하세요.'
+                trap - EXIT
+                printf '2\n'
+                return ;;
+            --dry-run|--apply|--rollback)
+                [[ -z $requested ]] || die '실행 모드는 하나만 지정하세요.'
+                requested=${1#--}; shift ;;
+            --backup-id)
+                [[ $# -ge 2 && -z $BACKUP_ID ]] || die '백업 ID를 하나 지정하세요.'
+                BACKUP_ID=$2; shift 2 ;;
+            --backup-root)
+                [[ $# -ge 2 ]] || die '백업 경로를 지정하세요.'
+                backup_root=$2; shift 2 ;;
+            --accept-access-impact) consent=1; shift ;;
+            --accept-shadow-group-impact) shadow_consent=1; shift ;;
+            *)
+                declare -F fix_option >/dev/null || die "알 수 없는 옵션: $1"
+                OPTION_USED=1
+                fix_option "$@"
+                shift "$OPTION_USED" ;;
+        esac
     done
-    (( EUID == 0 )) || die 'sudo 로 실행하세요'
-    [[ $(uname -s) == Linux ]] || die 'Linux 전용 스크립트예요'
-
-    fix_plan                                    # 여기서 멈추면 아무것도 바뀌지 않아요
-    if (( ${#CHANGES[@]} == 0 )); then
-        log '[안내] 변경할 대상 없음'
-    elif (( DRY )); then
-        for change in "${CHANGES[@]}"; do log "[예정] $change"; done
-        CHANGES=()
-        RESULT='미실행'
-        log '[dry-run] 아무것도 변경하지 않음'
-        exit 2
+    OPERATION=${requested:-dry-run}
+    (( EUID == 0 )) || die 'sudo로 실행하세요.'
+    [[ $(uname -s) == Linux ]] || die 'Linux 전용 스크립트입니다.'
+    [[ $backup_root == /* && $backup_root != / ]] || die '절대 백업 경로를 지정하세요.'
+    if [[ $OPERATION == rollback ]]; then
+        [[ $BACKUP_ID =~ ^[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}$ ]] || die '유효한 --backup-id가 필요합니다.'
     else
-        mkdir -m 700 "$BACKUP" || die "백업 폴더 생성 실패: $BACKUP"
-        fix_apply
-        log "[완료] 변경 ${#CHANGES[@]}건 적용"
+        [[ -z $BACKUP_ID ]] || die '--backup-id는 롤백에만 사용합니다.'
     fi
-    RESULT='성공'
+    if [[ $OPERATION != dry-run ]]; then
+        DRY=0
+        exec {mutation_lock}>/run/lock/cce-fix.lock
+        flock -n "$mutation_lock" || die '다른 조치가 진행 중입니다.'
+    fi
+    if [[ $OPERATION == rollback ]]; then
+        BACKUP="$backup_root/$CODE/$BACKUP_ID"
+        [[ -f $BACKUP/manifest.json ]] || die '해당 항목의 백업이 없습니다.'
+        EXIT_STATUS=3 OUTCOME=error REASON=restore_failed ROLLBACK=failed
+        run_check && BEFORE=$CHECK_OUT
+        restore explicit || die '지정한 백업을 복구하지 못했습니다.'
+        CHANGED=true ROLLBACK=restored
+        run_check || die '복구 후 점검 결과를 읽지 못했습니다.'
+        AFTER=$CHECK_OUT OUTCOME=rolled_back REASON=rollback_completed
+        return 0
+    fi
+    if [[ $OPERATION == apply ]]; then
+        case $CODE in
+            U-01|U-03|U-06) (( consent )) || die '--accept-access-impact 동의가 필요합니다.' ;;
+            U-18) (( shadow_consent )) || die '--accept-shadow-group-impact 동의가 필요합니다.' ;;
+        esac
+    fi
 
-    run_check
-    RECHECK=$CHECK_STATUS
-    if [[ $RECHECK != pass ]]; then
-        # 아직 남은 항목을 알려 주기
-        while IFS=$'\t' read -r key value result; do
-            [[ $result != fail ]] || log "[남은 항목] $key: $value"
-        done < <(check_items)
-        exit 1
+    # Keep existing per-control planning and options.
+    fix_plan >&2
+    EXIT_STATUS=3 OUTCOME=error REASON=check_error
+    run_check || die '점검 JSON과 종료 코드를 확인하세요.'
+    BEFORE=$CHECK_OUT
+    if [[ $OPERATION == dry-run ]]; then
+        OUTCOME=planned REASON=dry_run
+        return 0
     fi
-    exit 0
+    if (( ! ${#CHANGES[@]} )); then
+        OUTCOME=no_change REASON=no_change_needed
+        if (( CHECK_RC )); then OUTCOME=incomplete REASON=manual_action_required; return 1; fi
+        return 0
+    fi
+
+    OUTCOME=error REASON=apply_failed
+    (umask 077; mkdir -p -- "$backup_root/$CODE") || die '백업 디렉터리를 만들지 못했습니다.'
+    [[ $(realpath -e -- "$backup_root/$CODE") == "$backup_root/$CODE" ]] || die '백업 경로에 링크가 있습니다.'
+    [[ $(stat -c '%u:%a' -- "$backup_root") == 0:700 && $(stat -c '%u:%a' -- "$backup_root/$CODE") == 0:700 ]] ||
+        die '백업 경로는 root 소유의 0700 디렉터리여야 합니다.'
+    BACKUP=$(mktemp -d "$backup_root/$CODE/$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
+    BACKUP_ID=${BACKUP##*/}
+    state init "$BACKUP" "$CODE"
+    backup_side_effects
+    # From here even a legacy script's partial apply has a transaction to undo.
+    APPLIED=1
+    fix_apply >&2
+    APPLIED=1
+    CHANGED=true
+    REASON=check_error
+    run_check || die '적용 후 점검 결과를 읽지 못했습니다.'
+    AFTER=$CHECK_OUT
+    if (( CHECK_RC || NOT_RELOADED )); then
+        OUTCOME=incomplete REASON=recheck_not_met
+        return 1
+    fi
+    REASON=backup_seal_failed
+    state seal "$BACKUP" "$CODE"
+    OUTCOME=applied REASON=fix_applied
+    return 0
 }
