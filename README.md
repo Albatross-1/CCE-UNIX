@@ -156,7 +156,7 @@ sudo bash fix/U-01-fix.sh --rollback --backup-id "$backup_id"
 | `fix/U-62-fix.sh` | `/etc/issue`와 `/etc/issue.net`에 경고를 쓰고 SSH Banner를 지정합니다. `--policy-json '{"login_banner":"Authorized access only."}'`로 문구를 지정합니다. 재점검과 복구는 로컬·SSH 배너를 검사합니다. |
 | `fix/auditd-fix.sh` | `linux.auditd.service` 항목을 실행합니다. 패키지·유닛 상태를 기록하고 서비스 가동을 확인합니다. 패키지 설치를 차단하려면 `--policy-json '{"install_package":false}'`를 지정합니다. |
 
-`check/U-62.sh` 단독 실행은 기존 범위대로 다른 서비스의 배너도 검사합니다. auditd는 작업 전 설치돼 있던 경우 커널 감사 상태도 확인해 복구합니다. 새로 설치한 경우 롤백은 요청으로 추가한 auditd 패키지를 제거하며, 설치 과정에서 함께 추가된 의존 패키지는 자동 제거하지 않습니다.
+`check/U-62.sh` 단독 실행은 기존 범위대로 다른 서비스의 배너도 검사합니다. auditd는 패키지가 없어도 커널 감사 설정과 규칙을 기록합니다. 롤백은 유닛과 커널 상태를 복원하고, 이번 APT·DNF 트랜잭션에 추가된 패키지만 제거한 뒤 감사 설정을 복구합니다. 적용 전 기록과 다르면 JSON의 `outcome`에 `rollback_incomplete`를 기록하고 종료 코드 `3`을 반환합니다.
 
 ## U-40~U-52 실행
 

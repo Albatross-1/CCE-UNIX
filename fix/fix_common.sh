@@ -10,6 +10,7 @@ OPERATION=dry-run
 OUTCOME=rejected
 REASON=invalid_request
 ROLLBACK=not_requested
+RESTORE_INCOMPLETE=0
 EXIT_STATUS=2
 CHANGED=false
 DRY=1
@@ -151,6 +152,7 @@ report() {
             CHANGED=true
             ROLLBACK=failed
             OUTCOME=error
+            if (( RESTORE_INCOMPLETE )); then OUTCOME=rollback_incomplete; fi
             REASON=restore_failed
         fi
     fi
@@ -241,7 +243,10 @@ fix_main() {
         [[ -f $BACKUP/manifest.json ]] || die '해당 항목의 백업이 없습니다.'
         EXIT_STATUS=3 OUTCOME=error REASON=restore_failed ROLLBACK=failed
         run_check && BEFORE_CHECK=$CHECK_OUT
-        restore explicit || die '지정한 백업을 복구하지 못했습니다.'
+        if ! restore explicit; then
+            if (( RESTORE_INCOMPLETE )); then OUTCOME=rollback_incomplete; fi
+            die '지정한 백업을 복구하지 못했습니다.'
+        fi
         CHANGED=true ROLLBACK=restored
         run_check || die '복구 후 점검 결과를 읽지 못했습니다.'
         AFTER_CHECK=$CHECK_OUT OUTCOME=rolled_back REASON=rollback_completed

@@ -18,9 +18,11 @@ source "$CHECK_DIR/lib/auditd.sh" || exit 3
 
 auditd_backend() {
     if grep -Eq '^ID="?(ubuntu|debian)"?$' /etc/os-release; then
+        AUDIT_BACKEND=apt
         AUDIT_PACKAGE=auditd
         AUDIT_PM=apt-get
     else
+        AUDIT_BACKEND=rpm
         AUDIT_PACKAGE=audit
         AUDIT_PM=$(command -v dnf || command -v dnf5 || command -v yum || true)
     fi
@@ -80,55 +82,57 @@ fix_plan() {
         *) die '마스킹 또는 기타 비표준 감사 서비스 상태를 먼저 확인하세요.' ;;
     esac
 }
+auditd_state() {
+    local action=$1
+    cce_auditd_unit || return 3
+    python3 -B "$FIX_DIR/fix_auditd_state.py" "$action" "$AUDIT_BACKEND" "$ETC/audit" "$BACKUP" \
+        "$AUDIT_LOAD|$AUDIT_ENABLED|$AUDIT_ACTIVE" "$AUDIT_PM"
+}
+
 fix_apply() {
     local observed
     observed=$(auditd_snapshot) || die 'auditd 적용 전 상태 조회 실패'
     [[ $observed == "$BASELINE" ]] || die '미리보기 이후 감사 서비스 상태가 바뀌었습니다.'
-    printf '%s\n' "$BASELINE" > "$BACKUP/auditd-before"
+    auditd_state before || die '적용 전 감사 상태를 백업하지 못했습니다.'
+    printf '%s\n' "$BASELINE" > "$BACKUP/auditd-unit"
     if [[ $BASELINE == not-found* ]]; then
-        if [[ $AUDIT_PM == apt-get ]]; then apt-get update; fi
-        "$AUDIT_PM" install -y "$AUDIT_PACKAGE"
+        auditd_state install || die '감사 패키지 설치 트랜잭션이 실패했습니다.'
         systemctl daemon-reload
     fi
     systemctl enable auditd.service
     systemctl start auditd.service
 }
-fix_capture_after() { auditd_snapshot > "$BACKUP/auditd-after"; }
+fix_capture_after() { auditd_state after; }
 fix_validate_restore() {
     auditd_backend
-    local observed
-    [[ -f $BACKUP/auditd-after ]] || return 3
-    observed=$(auditd_snapshot) || return 3
-    if [[ $observed != "$(<"$BACKUP/auditd-after")" ]]; then
-        log '적용 후 감사 서비스 상태가 바뀌어 복구를 거부합니다.'
+    auditd_state validate || {
+        log '적용 이후 감사 상태가 바뀌었거나 백업을 읽을 수 없습니다.'
         return 3
-    fi
+    }
+}
+auditd_restore_service() {
+    local load enabled active version kernel pid
+    IFS='|' read -r load enabled active version kernel pid < "$BACKUP/auditd-unit" || return 3
+    cce_auditd_unit || return 3
+    if [[ $AUDIT_LOAD == not-found && $load == not-found ]]; then return 0; fi
+    if [[ $active == active ]]; then systemctl start auditd.service >&2 || return 3
+    else auditd_stop || return 3; fi
+    if [[ $enabled == enabled ]]; then systemctl enable auditd.service >&2
+    else systemctl disable auditd.service >&2; fi
 }
 fix_restore() {
-    local load enabled active version kernel pid observed
-    [[ -f $BACKUP/auditd-before ]] || return 0
+    [[ -f $BACKUP/auditd-unit ]] || return 0
     auditd_backend
-    IFS='|' read -r load enabled active version kernel pid < "$BACKUP/auditd-before" || return 3
-    if [[ -z $version ]]; then
-        if [[ -n $(auditd_version) ]]; then
-            auditd_stop || return 3
-            systemctl disable auditd.service >&2 || return 3
-            "$AUDIT_PM" remove -y "$AUDIT_PACKAGE" >&2 || return 3
-            systemctl daemon-reload >&2 || return 3
-        fi
-    else
-        [[ $(auditd_version) == "$version" ]] || return 3
-        if [[ $enabled == enabled ]]; then systemctl enable auditd.service >&2 || return 3
-        else systemctl disable auditd.service >&2 || return 3; fi
-        if [[ $active == active ]]; then systemctl start auditd.service >&2 || return 3
-        else auditd_stop || return 3; fi
-        if cce_auditd_kernel && [[ $AUDIT_KERNEL != "$kernel" ]]; then
-            [[ $kernel =~ ^[01]$ ]] || return 3
-            auditctl -e "$kernel" >&2 || return 3
-        fi
-    fi
-    observed=$(auditd_snapshot) || return 3
-    [[ $observed == "$(<"$BACKUP/auditd-before")" ]]
+    RESTORE_INCOMPLETE=1
+    auditd_restore_service || { log '감사 서비스 상태 복구 실패'; return 3; }
+    local failed=0
+    auditd_state kernel || { log '커널 감사 상태 복구 실패'; failed=1; }
+    auditd_state remove || { log '감사 패키지 트랜잭션 복구 실패'; failed=1; }
+    auditd_state config || { log '감사 설정 파일 복구 실패'; failed=1; }
+    systemctl daemon-reload >&2 || failed=1
+    auditd_state verify || { log '복구 결과가 적용 전 감사 상태와 다릅니다.'; failed=1; }
+    (( failed == 0 )) || return 3
+    RESTORE_INCOMPLETE=0
 }
 
 fix_main "$@"
