@@ -14,6 +14,15 @@
 CODE=U-13
 TITLE='안전한 비밀번호 암호화 알고리즘 사용'
 GOAL='SHA-2 이상 암호화 알고리즘 적용'
+FIX_METADATA='{
+  "mode": "manual",
+  "description": "비밀번호 해시 정책을 강화하고 약한 해시 계정의 재설정을 확인합니다.",
+  "impact": "계정 비밀번호를 재설정하면 기존 자격 증명을 사용하는 로그인이나 서비스가 영향을 받을 수 있습니다.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "config-only", "format": "flag", "description": "계정 비밀번호를 재설정하지 않고 설정만 변경", "example": "--config-only", "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 LOGIN=$ETC/login.defs

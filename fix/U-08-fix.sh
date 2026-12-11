@@ -10,6 +10,15 @@
 CODE=U-08
 TITLE='관리자 그룹 최소 계정'
 GOAL='지정한 계정을 관리자 그룹에서 제거'
+FIX_METADATA='{
+  "mode": "manual",
+  "description": "선택한 계정을 GID 0 그룹의 추가 구성원에서 제거합니다.",
+  "impact": "대상 계정이 해당 그룹을 통해 얻던 권한을 잃습니다.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "user", "format": "account-name", "description": "GID 0 그룹에서 제외할 계정", "example": "operator", "required": true}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 TARGET=$ETC/group

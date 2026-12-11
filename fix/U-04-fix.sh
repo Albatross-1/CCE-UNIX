@@ -5,11 +5,18 @@
 # [하지 않는 것] 평문·빈 비밀번호는 자동으로 안바꿈. (재점검의 남은 항목으로 표시)
 # [주의] 백업에는 비밀번호 정보가 있으니 확인이 끝나면 지워야함.
 # [실행] sudo bash fix/U-04-fix.sh --dry-run    (바꿀지 여부만 보기)
-#        sudo bash fix/U-04-fix.sh              (적용)
+#        sudo bash fix/U-04-fix.sh --apply
 
 CODE=U-04
 TITLE='비밀번호 파일 보호'
 GOAL='쉐도우 비밀번호 적용'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "pwconv로 비밀번호 해시를 shadow 파일로 옮깁니다.",
+  "impact": "로컬 계정의 passwd와 shadow 파일이 변경됩니다.",
+  "consent_flag": null,
+  "inputs": []
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 PASSWD=$ETC/passwd
@@ -59,9 +66,12 @@ fix_plan() {
 }
 
 fix_apply() {
+    [[ $ETC == /etc ]] || die 'pwconv 적용은 실제 /etc에서만 지원합니다.'
     local old_shadow=/dev/null
     backup_file "$PASSWD"          # 백업 이름: 0_passwd
     backup_file "$SHADOW"          # 백업 이름: 1_shadow (원래 없었으면 복구할 때 삭제)
+    backup_file "$PASSWD-" passwd.previous
+    backup_file "$SHADOW-" shadow.previous
     APPLIED=1
     pwconv >&2 || die 'pwconv 실행 실패'
     [[ ! -f $BACKUP/1_shadow ]] || old_shadow=$BACKUP/1_shadow

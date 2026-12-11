@@ -5,12 +5,21 @@
 # [안전장치] 지금 작업 중인 관리자가 wheel 에 없으면 아무것도 바꿈.
 # [주의] 다른 터미널에 root 셸(sudo -i)을 열어 둔 상태에서 실행하세요.
 # [실행] sudo bash fix/U-06-fix.sh --dry-run
-#        sudo bash fix/U-06-fix.sh
+#        sudo bash fix/U-06-fix.sh --apply --accept-access-impact
 #        sudo bash fix/U-06-fix.sh --add-user 계정     (wheel 에 넣고 제한, 여러 번 가능)
 
 CODE=U-06
 TITLE='su 기능 제한'
-GOAL='wheel 그룹만 su 사용'
+GOAL='관리자 그룹만 su 사용'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "관리자 그룹만 su를 사용할 수 있도록 설정합니다.",
+  "impact": "Ubuntu·Debian에서는 sudo, RPM 계열에서는 wheel 그룹 외 사용자가 su를 사용할 수 없게 됩니다.",
+  "consent_flag": "--accept-access-impact",
+  "inputs": [
+    {"name": "add-user", "format": "account-name", "description": "관리자 그룹에 추가할 계정", "example": "operator", "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 PAMSU=$ETC/pam.d/su
@@ -18,22 +27,12 @@ PAMSUL=$ETC/pam.d/su-l
 TARGET=$PAMSU
 MODDIRS=${PAM_MODULE_DIRS:-"/usr/lib64/security /lib64/security /usr/lib/security /lib/security /usr/lib/*-linux-gnu*/security /lib/*-linux-gnu*/security"}
 GROUP=wheel
-LINE=$'auth\t\trequired\tpam_wheel.so use_uid'
-GROUP_CREATED=0
+LINE=
 ADD=()
-ADDED=()
 
 fix_option() {
     [[ $1 == --add-user && $# -ge 2 ]] || die '사용법: [--dry-run] [--add-user 계정]...'
     ADD+=("$2"); OPTION_USED=2
-}
-
-# 되돌리기: 이번에 넣은 사람 빼고, 새로 만든 그룹 지우기
-fix_undo() {
-    local user ok=0
-    for user in "${ADDED[@]}"; do gpasswd -d "$user" "$GROUP" >&2 || ok=1; done
-    if (( GROUP_CREATED )); then groupdel "$GROUP" >&2 || ok=1; fi
-    return "$ok"
 }
 
 db() {
@@ -53,10 +52,23 @@ members() {
 is_member() { grep -Fxq -- "$1" <<< "$(members)"; }
 
 fix_plan() {
-    local dir user admin found=0
+    local dir user admin candidate found=0
+    if [[ -r /etc/os-release ]] && grep -Eq '^ID=(ubuntu|debian)$' /etc/os-release; then
+        candidate=sudo
+    else
+        candidate=wheel
+    fi
+    GROUP=$candidate
     # 이미 양호하면 안바뀜.
     run_check
     if [[ $CHECK_STATUS == pass ]]; then log '[안내] 이미 su 가 제한되어 있음'; return; fi
+    if ! group_exists && (( ! ${#ADD[@]} )); then
+        die "$GROUP 그룹이 없어요: 기존 관리자 그룹을 준비하세요"
+    fi
+    LINE="auth required pam_wheel.so use_uid group=$GROUP"
+    TARGET=$PAMSU
+    GOAL="$GROUP 그룹만 su 사용"
+
 
     [[ -f $PAMSU && ! -L $PAMSU ]] || die "$PAMSU 가 없거나 링크임: 직접 확인"
     for dir in $MODDIRS; do [[ ! -f $dir/pam_wheel.so ]] || found=1; done
@@ -88,7 +100,7 @@ fix_plan() {
         grep -Fxq -- "$admin" <<< "$AFTER" || die "작업 중인 계정 $admin 이 $GROUP 에 없어 차단됨: --add-user $admin 추가"
     done
     log "[대상] 변경 후 su 허용 계정: $(paste -s -d ',' - <<< "$AFTER") (root 는 항상 가능)"
-    CHANGES+=('pam.d/su 에 auth required pam_wheel.so use_uid 추가')
+    CHANGES+=("pam.d/su에 $LINE 추가")
 }
 
 fix_apply() {
@@ -99,12 +111,10 @@ fix_apply() {
     # (1) 문을 잠그기 전에 열쇠(그룹과 관리자)부터 준비
     if ! group_exists; then
         groupadd "$GROUP" >&2 || die "$GROUP 그룹 생성 실패"
-        GROUP_CREATED=1
     fi
     for user in "${ADD[@]}"; do
         is_member "$user" && continue
         usermod -aG "$GROUP" "$user" >&2 || die "$user 를 $GROUP 에 추가하지 못함"   # -a: 기존 그룹 유지
-        ADDED+=("$user")
     done
     while IFS= read -r user; do is_member "$user" || die "$user 의 $GROUP 구성원 확인 실패"; done <<< "$AFTER"
 
@@ -118,8 +128,8 @@ fix_apply() {
         END { exit !done }' "$BACKUP/0_su" > "$tmp" || die '새 설정 작성 실패'
     # 검사: 추가한 한 줄을 빼면 원본과 똑같아야함.
     NEW_LINE="$LINE" awk '$0==ENVIRON["NEW_LINE"] && !s { s=1; next } { print } END { exit !s }' "$tmp" |
-        cmp -s - <(awk '{ print }' "$BACKUP/0_su") || die '새 설정 검증 실패'
-    cmp -s "$PAMSU" "$BACKUP/0_su" || die "작업 중에 $PAMSU 가 바뀜: 다시 실행하세요"
+        fix_same - <(awk '{ print }' "$BACKUP/0_su") || die '새 설정 검증 실패'
+    fix_same "$PAMSU" "$BACKUP/0_su" || die "작업 중에 $PAMSU 가 바뀜: 다시 실행하세요"
     replace_file "$tmp" "$PAMSU"
 }
 

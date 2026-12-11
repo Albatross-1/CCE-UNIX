@@ -61,6 +61,17 @@ judge() {
 check_sh() {
     local file value exported=0
     local -a items=()
+    if [[ $ETC == /etc && -f $ETC/profile.d/00-cce-u12.sh ]]; then
+        local effective
+        effective=$(cce_cmd env -u TMOUT -u BASH_ENV /bin/bash --noprofile --norc -c             '. /etc/profile; printf "%s\n" "${TMOUT-}"; declare -p TMOUT') || effective=
+        value=${effective%%$'\n'*}
+        if valid "$value" 600 && [[ ${effective#*$'\n'} =~ ^declare\ -[a-z]*r[a-z]*x[a-z]*\ TMOUT= ]]; then
+            cce_record session.tmout "$ETC/profile.d/00-cce-u12.sh" 'TMOUT 1~600, readonly, export' "$value" pass
+        else
+            cce_record session.tmout "$ETC/profile" 'TMOUT 1~600, readonly, export' '유효 설정 불충족' fail
+        fi
+        return
+    fi
     for file in "$ETC/profile" "$ETC"/profile.d/*.sh "$ETC/bashrc" "$ETC/bash.bashrc"; do
         [[ -f $file ]] || continue
         while IFS= read -r value; do
@@ -86,7 +97,7 @@ check_csh() {
         cce_record session.autologout 'csh/tcsh' '설치 시 autologout 1~10' 'csh 미설치로 해당 없음' pass
         return
     fi
-    for file in "$ETC/csh.cshrc" "$ETC/csh.login" "$ETC"/profile.d/*.csh; do
+    for file in "$ETC/csh.cshrc" "$ETC/csh.login" "$ETC"/profile.d/*.csh "$ETC"/csh/cshrc.d/*.csh; do
         [[ -f $file ]] || continue
         while IFS= read -r value; do
             [[ -z $value ]] || items+=("${file#"$ETC"/}=$value")

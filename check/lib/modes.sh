@@ -28,3 +28,114 @@ cce_file_stat() {
     # 파일 이름은 출력하지 않고 속성 필드만 공백으로 구분한다.
     cce_cmd stat "${options[@]}" -c '%u %g %a' -- "$1" || return 1
 }
+
+# Use the same paths and permission masks for the file checks and fixes.
+cce_metadata_rule() {
+    local etc=${ETC_DIR:-/etc} directory scan
+    META_FILES=() META_MASKS=() META_REQUIRED=0 META_OWNER=root
+    case $1 in
+        U-16) META_FILES=("$etc/passwd"); META_MASK=0644; META_REQUIRED=1 ;;
+        U-18) META_FILES=("$etc/shadow"); META_MASK=0400; META_REQUIRED=1 ;;
+        U-37) cce_scheduler_targets; return ;;
+        U-19) META_FILES=("$etc/hosts"); META_MASK=0644; META_REQUIRED=1 ;;
+        U-20) META_FILES=("$etc/inetd.conf" "$etc/xinetd.conf"); META_MASK=0600 ;;
+        U-21) META_FILES=("$etc/syslog.conf" "$etc/rsyslog.conf"); META_MASK=0640; META_OWNER=system ;;
+        U-22) META_FILES=("$etc/services"); META_MASK=0644; META_REQUIRED=1; META_OWNER=system ;;
+        U-29) META_FILES=("$etc/hosts.lpd"); META_MASK=0600 ;;
+        *) return 2 ;;
+    esac
+    local -a directories=()
+    case $1 in
+        U-20) directories=("$etc/xinetd.d" "$etc/systemd") ;;
+        U-21) directories=("$etc/rsyslog.d") ;;
+    esac
+    for directory in "${directories[@]}"; do
+        [[ -e $directory || -L $directory ]] || continue
+        [[ -d $directory && ! -L $directory ]] || return 1
+        scan=$(mktemp) || return 1
+        if ! cce_cmd find -P "$directory" -type f -print0 > "$scan"; then
+            rm -f -- "$scan"
+            return 1
+        fi
+        local file
+        while IFS= read -r -d '' file; do META_FILES+=("$file"); done < "$scan"
+        rm -f -- "$scan"
+    done
+}
+
+cce_metadata_owner() {
+    [[ $1 == 0 ]] && return 0
+    [[ $META_OWNER == system ]] || return 1
+    local record
+    record=$(cce_cmd getent passwd "$1") || return 1
+    [[ ${record%%:*} == bin || ${record%%:*} == sys ]]
+}
+
+cce_metadata_check() {
+    local code=$1 file uid gid mode metadata count=0 result unit rc i mask
+    cce_root || return
+    cce_metadata_rule "$code" || {
+        cce_manual metadata.paths "${ETC_DIR:-/etc}" '점검 경로를 확인할 수 없습니다.'
+        return
+    }
+    for i in "${!META_FILES[@]}"; do
+        file=${META_FILES[i]}; mask=${META_MASKS[i]:-${META_MASK:-}}
+        if [[ ! -e $file && ! -L $file ]]; then
+            if (( META_REQUIRED )); then
+                cce_record metadata.file "$file" '필수 파일 있음' '없음' fail
+            fi
+        elif { [[ -L $file || ! -f $file ]] && [[ $code != U-37 || -L $file || $file != "${ETC_DIR:-/etc}/cron.d" || ! -d $file ]]; } ||
+            ! metadata=$(cce_file_stat "$file"); then
+            cce_manual metadata.file "$file" '일반 파일의 메타데이터를 확인할 수 없습니다.'
+        else
+            count=$((count + 1))
+            read -r uid gid mode <<< "$metadata"
+            result=fail
+            if cce_metadata_owner "$uid" && cce_mode_ok "$uid" "$mode" "$mask" "$uid"; then
+                result=pass
+            fi
+            cce_record metadata.file "$file" "소유자 기준 및 허용 권한 $mask" "UID=$uid, GID=$gid, 권한=$mode" "$result"
+        fi
+    done
+    (( count == 0 && ! META_REQUIRED )) || return 0
+    case $code in
+        U-20) cce_manual metadata.summary "${ETC_DIR:-/etc}" '적용 대상 설정 파일이 없습니다.' not_applicable ;;
+        U-21)
+            if cce_cmd systemctl is-active --quiet systemd-journald.service; then
+                for unit in syslog rsyslog syslog-ng sysklogd; do
+                    rc=0
+                    cce_cmd systemctl is-active --quiet "$unit.service" || rc=$?
+                    if [[ $rc != 3 && $rc != 4 ]]; then
+                        cce_manual metadata.summary "${ETC_DIR:-/etc}" 'syslog 설정 경로를 확인하세요.'
+                        return
+                    fi
+                done
+                cce_manual metadata.summary "${ETC_DIR:-/etc}" 'journald만 가동 중입니다.' not_applicable
+            else
+                cce_manual metadata.summary "${ETC_DIR:-/etc}" 'syslog 설정 경로를 확인하세요.'
+            fi ;;
+        U-37) cce_record scheduler.files "${ETC_DIR:-/etc}" '예약 작업 경로의 권한 제한' '대상 파일 없음' pass ;;
+        U-29) cce_record metadata.file "${ETC_DIR:-/etc}/hosts.lpd" '파일 없음 또는 권한 0600 이하' '없음' pass ;;
+    esac
+}
+
+# Enumerate the managed scheduler paths, without following directory links.
+cce_scheduler_targets() {
+    local etc=${ETC_DIR:-/etc} bin=${BIN_DIR:-/usr/bin} file mode group
+    META_FILES=() META_MASKS=() META_REQUIRED=0 META_OWNER=root
+    for file in "$bin"/{crontab,at} "$etc"/{crontab,cron.allow,cron.deny,at.allow,at.deny,cron.d}; do
+        [[ -e $file || -L $file ]] || continue
+        mode=0640
+        if [[ $file == "$bin/"* || $file == "$etc/cron.d" ]]; then mode=0750; fi
+        if [[ $file == "$bin/crontab" ]] && grep -Eq '^ID="?(ubuntu|debian)"?$' /etc/os-release; then
+            group=$(getent group crontab | cut -d: -f3) || group=
+            if [[ -n $group && $(stat -c %g -- "$file") == "$group" ]]; then mode=2750; fi
+        fi
+        META_FILES+=("$file"); META_MASKS+=("$mode")
+    done
+    [[ ! -L $etc/cron.d ]] || return 1
+    for file in "$etc"/cron.d/{*,.[!.]*,..?*}; do
+        [[ -e $file || -L $file ]] || continue
+        META_FILES+=("$file"); META_MASKS+=(0640)
+    done
+}

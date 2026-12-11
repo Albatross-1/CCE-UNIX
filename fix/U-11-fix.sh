@@ -10,6 +10,15 @@
 CODE=U-11
 TITLE='로그인 불필요 계정의 shell 제한'
 GOAL='대상 계정의 shell 을 nologin 으로 변경'
+FIX_METADATA='{
+  "mode": "manual",
+  "description": "대상 시스템 계정의 로그인 셸을 nologin 등으로 변경합니다.",
+  "impact": "서비스 계정의 로그인이나 기존 셸에 의존하는 작업이 중단될 수 있습니다. 필요한 계정을 검토하고 제외하세요.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "skip", "format": "account-name", "description": "로그인 셸을 유지할 계정", "example": "svc_app", "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 TARGET=$ETC/passwd

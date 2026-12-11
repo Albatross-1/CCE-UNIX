@@ -10,6 +10,15 @@
 CODE=U-09
 TITLE='계정 없는 그룹 제거'
 GOAL='지정한 불필요 그룹 삭제'
+FIX_METADATA='{
+  "mode": "manual",
+  "description": "선택한 미사용 그룹을 삭제합니다.",
+  "impact": "해당 그룹을 참조하는 설정이나 서비스에 영향이 있을 수 있습니다.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "group", "format": "group-name", "description": "삭제할 그룹", "example": "unused", "required": true}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 TARGET=$ETC/group
