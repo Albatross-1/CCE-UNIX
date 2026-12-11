@@ -11,6 +11,13 @@
 CODE=U-03
 TITLE='계정 잠금 임계값 설정'
 GOAL='로그인 실패 10회 이하에서 계정 잠금'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "PAM의 faillock 임계값을 설정합니다.",
+  "impact": "인증 실패가 누적되면 계정 로그인이 잠길 수 있습니다.",
+  "consent_flag": "--accept-access-impact",
+  "inputs": []
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 source "$FIX_DIR/fix_pam.sh" || exit 3

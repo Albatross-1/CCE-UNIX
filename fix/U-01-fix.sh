@@ -10,6 +10,13 @@
 CODE=U-01
 TITLE='root 계정 원격 접속 제한'
 GOAL='PermitRootLogin no'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "SSH 드롭인으로 root 원격 접속을 차단합니다.",
+  "impact": "root로 새 SSH 세션을 열 수 없습니다. 비root 관리자의 SSH와 sudo 접근을 먼저 확인하세요.",
+  "consent_flag": "--accept-access-impact",
+  "inputs": []
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 SSH_DIR=${SSH_DIR:-$ETC/ssh}

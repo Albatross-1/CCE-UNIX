@@ -12,6 +12,17 @@
 CODE=U-02
 TITLE='비밀번호 관리정책 설정'
 GOAL='비밀번호 복잡성·이력·사용 기간 적용'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "PAM과 신규 계정의 비밀번호 관리 정책을 적용합니다.",
+  "impact": "새 비밀번호에 복잡성·이력 제한이 적용됩니다. 기존 계정 사용 기간 및 비밀번호 변경은 운영자 옵션이 필요합니다.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "config-only", "format": "flag", "description": "PAM과 신규 계정 기본값만 적용", "example": "--config-only", "required": false},
+    {"name": "update-accounts", "format": "flag", "description": "기존 계정 정책을 대화형으로 변경", "example": "--update-accounts", "required": false},
+    {"name": "defer", "format": "flag", "description": "기존 계정의 다음 로그인 때 변경 요청", "example": "--defer", "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 source "$FIX_DIR/fix_pam.sh" || exit 3

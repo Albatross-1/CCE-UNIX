@@ -10,6 +10,16 @@
 CODE=U-05
 TITLE='root 이외의 UID 0 금지'
 GOAL='root 외 UID 0 계정의 번호 변경'
+FIX_METADATA='{
+  "mode": "manual",
+  "description": "선택한 root 외 UID 0 계정의 UID를 변경합니다.",
+  "impact": "기존 UID로 소유된 파일은 그대로이므로 계정 접근과 파일 소유권을 검토하세요.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "account", "format": "name:uid", "description": "변경할 계정과 할당할 새 UID", "example": "operator:2001", "required": true},
+    {"name": "auto-uid", "format": "flag", "description": "새 UID 자동 배정", "example": "--auto-uid", "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 source "$FIX_DIR/fix_uid_options.sh" || exit 3

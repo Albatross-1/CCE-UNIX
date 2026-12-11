@@ -4,6 +4,15 @@ CHECK_SCRIPT=auditd.sh
 TITLE='감사 서비스 활성화'
 TARGET=auditd.service
 GOAL='부팅 시 감사 서비스를 시작하고 실행 상태 유지'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "감사 서비스를 시작하고 부팅 시 자동 실행을 설정합니다.",
+  "impact": "패키지가 설치될 수 있고 시스템 감사 로그가 생성됩니다.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "policy-json", "format": "json-object", "description": "감사 패키지 설치 허용 여부", "example": {"install_package": false}, "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 3
 source "$CHECK_DIR/lib/auditd.sh" || exit 3
 

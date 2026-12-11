@@ -163,11 +163,18 @@ report() {
 }
 
 fix_main() {
+    if [[ $# == 1 && $1 == --describe ]]; then
+        state describe "$CODE" "$TITLE" "${0##*/}" "$FIX_METADATA"
+        return
+    fi
+
     local requested= consent=0 shadow_consent=0 policy_json='{}' backup_root=${BACKUP_ROOT:-/var/backups/kisa}
     exec {REPORT_FD}>&1
     trap report EXIT
     while (( $# )); do
         case $1 in
+            --describe)
+                die '설명 옵션은 단독으로 실행하세요.' ;;
             --contract-version)
                 (( $# == 1 )) && [[ -z $requested ]] || die '계약 버전 옵션은 단독으로 실행하세요.'
                 trap - EXIT

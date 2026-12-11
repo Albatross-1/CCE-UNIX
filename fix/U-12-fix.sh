@@ -10,6 +10,13 @@
 CODE=U-12
 TITLE='세션 종료 시간 설정'
 GOAL='TMOUT=600, export TMOUT'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "새 로그인 셸의 유휴 종료 시간을 드롭인으로 설정합니다.",
+  "impact": "새 로그인부터 유휴 셸 세션이 자동 종료될 수 있습니다.",
+  "consent_flag": null,
+  "inputs": []
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 TARGET=$ETC/profile

@@ -10,6 +10,13 @@
 CODE=U-04
 TITLE='비밀번호 파일 보호'
 GOAL='쉐도우 비밀번호 적용'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "pwconv로 비밀번호 해시를 shadow 파일로 옮깁니다.",
+  "impact": "로컬 계정의 passwd와 shadow 파일이 변경됩니다.",
+  "consent_flag": null,
+  "inputs": []
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 PASSWD=$ETC/passwd

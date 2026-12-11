@@ -10,6 +10,17 @@
 CODE=U-10
 TITLE='동일한 UID 금지'
 GOAL='지정한 중복 계정의 UID 변경'
+FIX_METADATA='{
+  "mode": "manual",
+  "description": "선택한 중복 UID 계정의 UID를 변경합니다.",
+  "impact": "파일 소유권은 그대로입니다. 기존 UID를 유지할 계정과 파일 소유권을 검토하세요.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "account", "format": "name:uid", "description": "변경할 계정과 할당할 새 UID", "example": "operator:2001", "required": true},
+    {"name": "user", "format": "account-name", "description": "자동 UID 배정 시 변경할 계정", "example": "operator", "required": false},
+    {"name": "auto-uid", "format": "flag", "description": "새 UID 자동 배정", "example": "--auto-uid", "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 source "$FIX_DIR/fix_uid_options.sh" || exit 3

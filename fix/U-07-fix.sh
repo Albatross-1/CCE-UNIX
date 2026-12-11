@@ -14,6 +14,15 @@
 CODE=U-07
 TITLE='불필요한 계정 제거'
 GOAL='선택한 불필요 계정 삭제'
+FIX_METADATA='{
+  "mode": "manual",
+  "description": "선택한 불필요 계정을 삭제합니다.",
+  "impact": "해당 계정의 로그인이 중단됩니다. 홈 디렉터리는 유지됩니다.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "user", "format": "account-name", "description": "삭제할 계정", "example": "operator", "required": true}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 TARGET=$ETC/passwd

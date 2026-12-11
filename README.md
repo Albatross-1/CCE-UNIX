@@ -127,6 +127,7 @@ sudo bash fix/U-01-fix.sh --rollback --backup-id "$backup_id"
 - 적용 전에 `/var/backups/kisa/<항목>/<백업-ID>/`에 원본과 명세를 보관합니다. 백업 경로는 `--backup-root`로 지정할 수 있습니다. `--rollback --backup-id <백업-ID>`로 복구하며, 적용 이후 설정이 바뀌면 복구를 거부합니다.
 - 적용 뒤 같은 항목의 `check/`를 실행합니다. JSON과 종료 코드를 함께 확인하며 재점검에 실패하면 백업으로 복구를 시도합니다. 복구 후에는 원래 판정이 다시 나타날 수 있습니다.
 - stdout은 한 줄 JSON입니다. `contract_version: 2`와 `operation`, `outcome`, `backup_id`, `before`, `after`, `rollback`을 기록합니다. `--contract-version`은 버전 번호를 출력합니다.
+- 각 조치 스크립트에서 `--describe`를 단독 실행하면 권한 상승 없이 모드, 설명, 영향, 입력값, 적용·롤백 명령 템플릿을 JSON으로 확인할 수 있습니다. 콘솔은 `manual` 항목을 운영자 검토 대상으로 표시하고, `requires_consent: true`이면 영향 설명을 보여 준 뒤 운영자가 확인한 경우에만 `consent_flag`를 포함해 적용합니다. 명령 템플릿은 인자 배열이며 `<이름>` 자리표시자를 실제 값으로 바꿉니다.
 - 종료 코드 `0`은 정상 완료, `1`은 재점검 미충족, `2`는 인자·동의·전제조건 거부, `3`은 실행 또는 복구 오류입니다. 변경 예정이 있는 미리보기도 정상 완료하면 `0`입니다.
 - 실행에는 Bash와 Python 3가 필요합니다. `fix_common.sh`와 `fix_state.py`를 `fix/`에 함께 둡니다. 로그인 설정을 조치할 때는 별도의 관리자 세션을 열어 둡니다.
 

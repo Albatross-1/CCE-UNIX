@@ -99,8 +99,32 @@ def restore(root, records):
                 os.replace(staged, path)
 
 
+def describe(code, title, script, raw):
+    metadata = json.loads(raw)
+    consent = metadata["consent_flag"]
+    command = ["sudo", f"fix/{script}", "--apply"]
+    if consent:
+        command.append(consent)
+    for item in metadata["inputs"]:
+        if item["required"]:
+            command.extend([f"--{item['name']}", f"<{item['name']}>"])
+    return {
+        "schema_version": 1,
+        "contract_version": 2,
+        "code": code,
+        "title": title,
+        **metadata,
+        "requires_consent": consent is not None,
+        "command_template": command,
+        "rollback_command": command[:2] + ["--rollback", "--backup-id", "<backup_id>"],
+    }
+
+
 def main():
     action, *args = sys.argv[1:]
+    if action == "describe":
+        print(json.dumps(describe(*args), ensure_ascii=False))
+        return
     if action == "compare":
         left, right = args
         def contents(name):

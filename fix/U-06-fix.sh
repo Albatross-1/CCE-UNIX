@@ -11,6 +11,15 @@
 CODE=U-06
 TITLE='su 기능 제한'
 GOAL='관리자 그룹만 su 사용'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "관리자 그룹만 su를 사용할 수 있도록 설정합니다.",
+  "impact": "Ubuntu·Debian에서는 sudo, RPM 계열에서는 wheel 그룹 외 사용자가 su를 사용할 수 없게 됩니다.",
+  "consent_flag": "--accept-access-impact",
+  "inputs": [
+    {"name": "add-user", "format": "account-name", "description": "관리자 그룹에 추가할 계정", "example": "operator", "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
 PAMSU=$ETC/pam.d/su

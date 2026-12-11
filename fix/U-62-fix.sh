@@ -2,6 +2,15 @@
 CODE=U-62
 TITLE='로그인 시 경고 메시지 설정'
 GOAL='로컬 및 SSH 로그인 경고 적용'
+FIX_METADATA='{
+  "mode": "auto",
+  "description": "로컬 로그인과 SSH 경고 배너를 설정합니다.",
+  "impact": "로그인 경고 문구가 표시되고 SSH 설정 변경 시 서비스가 다시 로드됩니다.",
+  "consent_flag": null,
+  "inputs": [
+    {"name": "policy-json", "format": "json-object", "description": "기관 로그인 경고 문구", "example": {"login_banner": "Authorized access only."}, "required": false}
+  ]
+}'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 3
 
 TARGET=$ETC/issue
