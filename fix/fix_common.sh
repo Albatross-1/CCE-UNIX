@@ -49,7 +49,7 @@ lock_accounts() {
 
 run_check() {
     local raw rc=0
-    raw=$(timeout 60 bash "$CHECK_DIR/$CODE.sh") || rc=$?
+    raw=$(timeout 60 bash "$CHECK_DIR/${CHECK_SCRIPT:-$CODE.sh}") || rc=$?
     CHECK_OUT=$(printf '%s' "$raw" | state check "$CODE" "$rc") || return 3
     CHECK_STATUS=$(printf '%s' "$CHECK_OUT" | state status) || return 3
     CHECK_RC=$rc
@@ -60,7 +60,7 @@ check_items() { printf '%s' "$CHECK_OUT" | state items; }
 # Persist side effects that the existing per-control file backups do not cover.
 backup_side_effects() {
     case $CODE in
-        U-01)
+        U-01|U-62)
             local unit
             for unit in sshd ssh; do
                 if systemctl is-active --quiet "$unit"; then
@@ -88,6 +88,7 @@ backup_side_effects() {
 
 restore() {
     local kind=$1 unit current feature
+    if [[ $kind == explicit ]] && declare -F fix_validate_restore >/dev/null; then fix_validate_restore || return 3; fi
     if [[ $kind == explicit ]]; then state validate "$BACKUP" "$CODE" || return 3; fi
     if [[ -f $BACKUP/pam-profiles ]]; then
         local -a profiles
@@ -131,6 +132,7 @@ restore() {
         [[ $unit == ssh || $unit == sshd ]] || return 3
         sshd -t && systemctl reload "$unit" >&2 || return 3
     fi
+    if declare -F fix_restore >/dev/null; then fix_restore || return 3; fi
     state restored "$BACKUP" "$CODE" || return 3
     log '[복구] 원래 설정으로 되돌렸습니다.'
 }
@@ -161,7 +163,7 @@ report() {
 }
 
 fix_main() {
-    local requested= consent=0 shadow_consent=0 backup_root=${BACKUP_ROOT:-/var/backups/kisa}
+    local requested= consent=0 shadow_consent=0 policy_json='{}' backup_root=${BACKUP_ROOT:-/var/backups/kisa}
     exec {REPORT_FD}>&1
     trap report EXIT
     while (( $# )); do
@@ -180,6 +182,9 @@ fix_main() {
             --backup-root)
                 [[ $# -ge 2 ]] || die '백업 경로를 지정하세요.'
                 backup_root=$2; shift 2 ;;
+            --policy-json)
+                [[ $# -ge 2 ]] || die '정책 JSON 객체를 지정하세요.'
+                policy_json=$2; shift 2 ;;
             --accept-access-impact) consent=1; shift ;;
             --accept-shadow-group-impact) shadow_consent=1; shift ;;
             *)
@@ -192,12 +197,33 @@ fix_main() {
     OPERATION=${requested:-dry-run}
     (( EUID == 0 )) || die 'sudo로 실행하세요.'
     [[ $(uname -s) == Linux ]] || die 'Linux 전용 스크립트입니다.'
+    FIX_POLICY=$(state policy "$CODE" "$policy_json") || die '정책 JSON을 확인하세요.'
     [[ $backup_root == /* && $backup_root != / ]] || die '절대 백업 경로를 지정하세요.'
     if [[ $OPERATION == rollback ]]; then
         [[ $BACKUP_ID =~ ^[0-9]{8}T[0-9]{6}Z\.[a-zA-Z0-9]{8}$ ]] || die '유효한 --backup-id가 필요합니다.'
     else
         [[ -z $BACKUP_ID ]] || die '--backup-id는 롤백에만 사용합니다.'
     fi
+    if [[ $OPERATION == apply ]]; then
+        case $CODE in
+            U-01|U-03|U-06) (( consent )) || die '--accept-access-impact 동의가 필요합니다.' ;;
+            U-18)
+                if [[ -z $FIX_POLICY ]]; then
+                    FIX_POLICY=inspect
+                    if awk -F= '$1=="ID" || $1=="ID_LIKE" { gsub(/"/," ",$2); n=split(tolower($2),tags,/[[:space:]]+/); for(i=1;i<=n;i++) if(tags[i] ~ /^(rhel|fedora|rocky|centos|almalinux|amzn|ol)$/) found=1 } END {exit !found}' /etc/os-release; then
+                        FIX_POLICY=enforce-0400
+                    fi
+                fi
+                if [[ $FIX_POLICY == enforce-0400 ]]; then
+                    (( shadow_consent )) || die '--accept-shadow-group-impact 동의가 필요합니다.'
+                else
+                    OPERATION=dry-run
+                    DRY=1
+                    log '이 배포판의 shadow 정책은 점검만 수행합니다.'
+                fi ;;
+        esac
+    fi
+
     if [[ $OPERATION != dry-run ]]; then
         DRY=0
         exec {mutation_lock}>/run/lock/cce-fix.lock
@@ -214,13 +240,6 @@ fix_main() {
         AFTER_CHECK=$CHECK_OUT OUTCOME=rolled_back REASON=rollback_completed
         return 0
     fi
-    if [[ $OPERATION == apply ]]; then
-        case $CODE in
-            U-01|U-03|U-06) (( consent )) || die '--accept-access-impact 동의가 필요합니다.' ;;
-            U-18) (( shadow_consent )) || die '--accept-shadow-group-impact 동의가 필요합니다.' ;;
-        esac
-    fi
-
     # Keep existing per-control planning and options.
     fix_plan >&2
     EXIT_STATUS=3 OUTCOME=error REASON=check_error
@@ -258,6 +277,7 @@ fix_main() {
         return 1
     fi
     REASON=backup_seal_failed
+    if declare -F fix_capture_after >/dev/null; then fix_capture_after; fi
     state seal "$BACKUP" "$CODE"
     OUTCOME=applied REASON=fix_applied
     return 0

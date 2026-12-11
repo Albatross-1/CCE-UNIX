@@ -39,7 +39,7 @@ cce_fact() {
 
 cce_finish() {
     local code=${0##*/} title status reason summary IFS=,
-    code=${code%.sh}
+    code=${cce_code:-${code%.sh}}
     cce_json_quote "${cce_title:-$code}" title
     cce_json_quote "$code" code
     cce_set_result "$1" status

@@ -146,6 +146,17 @@ sudo bash fix/U-01-fix.sh --rollback --backup-id "$backup_id"
 - U-12는 드롭인에 `TMOUT=600`과 `readonly`·`export`를 설정합니다. csh가 설치됐다면 시작 디렉터리에 `autologout=10` 드롭인을 추가합니다. 새 로그인부터 적용됩니다. 해석하기 어려운 복합 구문이 있으면 중단합니다.
 - U-13 조치는 약한 설정을 SHA-512로 바꾸고, 약한 해시를 쓰는 계정마다 비밀번호 재설정 여부를 묻습니다. `--config-only`는 설정만 변경합니다. 잠긴 계정은 건드리지 않습니다. `authselect`가 관리하는 PAM 파일에 수정이 필요하면 중단합니다.
 
+## 추가 조치
+
+| 실행 파일 | 동작 |
+|---|---|
+| `fix/U-18-fix.sh` | RedHat 계열은 조치 정책을 기본으로 선택하고 Ubuntu·Debian 등은 점검만 합니다. 조치하려면 `--accept-shadow-group-impact`가 필요합니다. `--policy-json '{"shadow_policy":"inspect"}'`로 조치를 끌 수 있습니다. |
+| `fix/U-37-fix.sh` | crontab·at와 cron.d의 소유자 및 권한을 확인합니다. Debian·Ubuntu에서 crontab 그룹을 사용하는 기존 실행 파일의 setgid 비트는 유지합니다. |
+| `fix/U-62-fix.sh` | `/etc/issue`와 `/etc/issue.net`에 경고를 쓰고 SSH Banner를 지정합니다. `--policy-json '{"login_banner":"Authorized access only."}'`로 문구를 지정합니다. 재점검과 복구는 로컬·SSH 배너를 검사합니다. |
+| `fix/auditd-fix.sh` | `linux.auditd.service` 항목을 실행합니다. 패키지·유닛 상태를 기록하고 서비스 가동을 확인합니다. 패키지 설치를 차단하려면 `--policy-json '{"install_package":false}'`를 지정합니다. |
+
+`check/U-62.sh` 단독 실행은 기존 범위대로 다른 서비스의 배너도 검사합니다. auditd는 작업 전 설치돼 있던 경우 커널 감사 상태도 확인해 복구합니다. 새로 설치한 경우 롤백은 요청으로 추가한 auditd 패키지를 제거하며, 설치 과정에서 함께 추가된 의존 패키지는 자동 제거하지 않습니다.
+
 ## U-40~U-52 실행
 
 U-40~U-52는 결과 출력과 Linux 서비스 조회에 check/lib/의 공통 함수를 사용합니다. 점검할 서버로 옮길 때 저장소의 디렉터리 구조를 유지한 뒤 실행합니다.

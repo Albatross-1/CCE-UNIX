@@ -19,12 +19,20 @@ def save(root, data):
     os.replace(name, root / "manifest.json")
 
 
-def fingerprint(path):
+def fingerprint(path, metadata_only=False, allow_link=False):
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.resolve() != path:
+    if path.parent.resolve() != path.parent:
+        raise ValueError(f"일반 상위 디렉터리가 필요합니다: {path}")
+    if allow_link and stat.S_ISLNK(info.st_mode):
+        return [info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode),
+                "link:" + os.readlink(path), {}]
+    if metadata_only and stat.S_ISDIR(info.st_mode):
+        return [info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode),
+                None, {key: os.getxattr(path, key).hex() for key in os.listxattr(path)}]
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError(f"일반 단일 링크 파일이 필요합니다: {path}")
     with path.open("rb") as stream:
         digest = hashlib.sha256()
@@ -33,6 +41,10 @@ def fingerprint(path):
     return [info.st_dev, info.st_ino, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode),
             digest.hexdigest(), {key: os.getxattr(path, key).hex() for key in os.listxattr(path)}]
 
+
+
+def entry_fingerprint(path, entry):
+    return fingerprint(path, entry["metadata_only"], entry.get("allow_link", False))
 
 def private(path):
     info = path.lstat()
@@ -55,7 +67,7 @@ def restore(root, records):
     for entry in reversed(records):
         path = Path(entry["path"])
         before = entry["before"]
-        current = fingerprint(path)
+        current = entry_fingerprint(path, entry)
         if before is None:
             if current is not None:
                 path.unlink()
@@ -79,11 +91,11 @@ def restore(root, records):
                 os.close(fd)
         elif current is None or current[2:] != before[2:]:
             source = root / entry["payload"]
-            if fingerprint(source)[2:] != before[2:]:
+            if entry_fingerprint(source, entry)[2:] != before[2:]:
                 raise ValueError(f"백업 사본이 바뀌었습니다: {source.name}")
             with tempfile.TemporaryDirectory(dir=path.parent, prefix=".cce-restore-") as directory:
                 staged = Path(directory) / "original"
-                subprocess.run(["cp", "--preserve=all", "--", source, staged], check=True)
+                subprocess.run(["cp", "-a", "--", source, staged], check=True)
                 os.replace(staged, path)
 
 
@@ -94,6 +106,30 @@ def main():
         def contents(name):
             return sys.stdin.buffer.read() if name == "-" else Path(name).read_bytes()
         sys.exit(0 if contents(left) == contents(right) else 1)
+    if action == "policy":
+        code, raw = args
+        values = json.loads(raw)
+        allowed = {"U-18": {"shadow_policy"}, "U-62": {"login_banner"},
+                   "linux.auditd.service": {"install_package"}}.get(code, set())
+        if not isinstance(values, dict) or values.keys() - allowed:
+            raise ValueError("해당 항목에서 지원하지 않는 정책 키입니다.")
+        if code == "U-18":
+            value = values.get("shadow_policy", "")
+            if "shadow_policy" in values and value not in ("inspect", "enforce-0400"):
+                raise ValueError("shadow_policy는 inspect 또는 enforce-0400이어야 합니다.")
+            print(value)
+        elif code == "U-62":
+            banner = values.get("login_banner", "Authorized access only. Activity may be monitored.")
+            if (not isinstance(banner, str) or not banner.strip() or len(banner.encode()) > 4096
+                    or "\\" in banner or any(ord(char) < 32 and char != "\n" for char in banner)):
+                raise ValueError("login_banner는 이스케이프 없는 일반 문구로 지정하세요.")
+            print(banner.rstrip())
+        elif code == "linux.auditd.service":
+            install = values.get("install_package", True)
+            if type(install) is not bool:
+                raise ValueError("install_package는 불리언이어야 합니다.")
+            print("true" if install else "false")
+        return
     if action == "check":
         print(json.dumps(checked_result(args[0], int(args[1]), sys.stdin.read()), ensure_ascii=False))
         return
@@ -137,19 +173,25 @@ def main():
             raise ValueError(f"검증할 수 없는 백업 경로: {path}")
         if any(entry["path"] == filename for entry in records):
             raise ValueError(f"중복 백업 경로: {path}")
-        before = fingerprint(path)
-        if before is not None and kind == "file":
-            subprocess.run(["cp", "--preserve=all", "--", path, root / payload], check=True)
-            if fingerprint(root / payload)[2:] != before[2:] or fingerprint(path) != before:
+        allow_link = kind == "link"
+        if allow_link and (code != "U-62" or path.name not in {"issue", "issue.net"}):
+            raise ValueError("로그인 배너 경로만 링크 백업을 지원합니다.")
+        entry = {"path": filename, "payload": payload, "metadata_only": kind == "metadata",
+                 "allow_link": allow_link}
+        before = entry_fingerprint(path, entry)
+        entry["before"] = before
+        if before is not None and kind in {"file", "link"}:
+            subprocess.run(["cp", "-a", "--", path, root / payload], check=True)
+            if entry_fingerprint(root / payload, entry)[2:] != before[2:] or entry_fingerprint(path, entry) != before:
                 raise ValueError(f"백업 중 파일이 바뀌었습니다: {path}")
-        records.append({"path": filename, "before": before, "payload": payload, "metadata_only": kind == "metadata"})
+        records.append(entry)
         save(root, data)
     elif action == "metadata":
         _, _, filename, uid, mode = args
         entry, = (item for item in records if item["path"] == filename and item["metadata_only"])
         path = Path(filename)
         before = entry["before"]
-        if fingerprint(path) != before or before is None:
+        if before is None or entry_fingerprint(path, entry) != before:
             raise ValueError(f"백업 이후 대상 파일이 바뀌었습니다: {path}")
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
@@ -163,7 +205,7 @@ def main():
             os.close(fd)
     elif action == "seal":
         for entry in records:
-            entry["after"] = fingerprint(Path(entry["path"]))
+            entry["after"] = entry_fingerprint(Path(entry["path"]), entry)
         data["state"] = "applied"
         save(root, data)
     elif action in {"validate", "restore"}:
@@ -171,7 +213,7 @@ def main():
             if data["state"] != "applied":
                 raise ValueError("적용이 완료된 백업만 복구할 수 있습니다.")
             for entry in records:
-                if fingerprint(Path(entry["path"])) != entry["after"]:
+                if entry_fingerprint(Path(entry["path"]), entry) != entry["after"]:
                     raise ValueError(f"적용 이후 파일이 바뀌었습니다: {entry['path']}")
         if action == "restore":
             restore(root, records)

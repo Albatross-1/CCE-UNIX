@@ -9,7 +9,7 @@ cce_load_libraries() {
             # 보고서 출력 함수는 check 디렉터리에 있다.
             result) path=$directory/../cce_result.sh ;;
             # 나머지 공통 함수 파일은 load.sh와 같은 디렉터리에 있다.
-            linux|config|accounts|net|ip|modes|ftp|snmp) path=$directory/$name.sh ;;
+            linux|config|accounts|net|ip|modes|ftp|snmp|auditd) path=$directory/$name.sh ;;
             # 등록되지 않은 이름에는 파일 경로를 지정하지 않는다.
             *)
                 # 지원하지 않는 이름을 표준 오류로 알려 준다.

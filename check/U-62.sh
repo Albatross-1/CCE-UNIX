@@ -335,6 +335,25 @@ check_dns_banner() {
 
 # 콘솔 파일과 사용 중인 서비스의 배너를 차례로 확인한다.
 cce_check() {
+    if [[ ${CCE_U62_LOCAL_ONLY:-0} == 1 ]]; then
+        cce_root || return
+        local etc=${ETC_DIR:-/etc} output effective
+        banner_file console "$etc/issue"
+        banner_file ssh "$etc/issue.net"
+        if command -v sshd >/dev/null; then
+            if output=$(cce_cmd sshd -T); then
+                effective=$(awk '$1 == "banner" { print $2 }' <<< "$output")
+                if [[ $effective == "$etc/issue.net" ]]; then
+                    cce_record banner.effective 'sshd -T' "$etc/issue.net" "$effective" pass
+                else
+                    cce_record banner.effective 'sshd -T' "$etc/issue.net" "${effective:-없음}" fail
+                fi
+            else
+                cce_manual banner.effective 'sshd -T' '유효 SSH 설정을 확인하지 못했습니다.'
+            fi
+        fi
+        return
+    fi
     cce_network || return
     banner_file console /etc/issue
     banner_file console /etc/motd
