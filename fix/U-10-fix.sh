@@ -5,21 +5,26 @@
 # [안전장치] 어느 계정을 바꿀지는 관리자가 --user 로 정함. 번호를 계속 쓸 계정은 하나 남겨야함.
 # [바꾸는 것] /etc/passwd 의 번호 칸만. 파일의 주인은 자동으로 안바뀜.
 # [실행] sudo bash fix/U-10-fix.sh --dry-run --user 계정
-#        sudo bash fix/U-10-fix.sh --user 계정
+#        sudo bash fix/U-10-fix.sh --apply --account 계정:새UID
 
 CODE=U-10
 TITLE='동일한 UID 금지'
 GOAL='지정한 중복 계정의 UID 변경'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
 
+source "$FIX_DIR/fix_uid_options.sh" || exit 3
 TARGET=$ETC/passwd
 USERS=()
 IDS=()
 MAP=            # "계정=새번호" 목록
 
 fix_option() {
-    [[ $1 == --user && $# -ge 2 ]] || die '사용법: [--dry-run] [--user 계정]...'
-    USERS+=("$2"); OPTION_USED=2
+    if [[ $1 == --user ]]; then
+        (( $# >= 2 )) || die '--user 계정을 지정하세요.'
+        USERS+=("$2"); OPTION_USED=2
+    else
+        uid_option "$@"
+    fi
 }
 
 field() { U="$1" awk -F: -v n="$2" '$1 == ENVIRON["U"] { print $n; exit }' "$ETC/passwd"; }
@@ -32,14 +37,20 @@ used() {
 }
 
 fix_plan() {
-    local user uid next max same name keep selected me
+    local user uid next min max chosen same name keep selected me
     [[ -f $ETC/passwd ]] || die "$ETC/passwd 없음"
     awk -F: 'NF!=7 || $1=="" || $1 ~ /^[+#-]/ || $1 ~ /[[:space:]=]/ || $3 !~ /^[0-9]+$/ || s[$1]++ { b=1 } END { exit b }' "$ETC/passwd" ||
         die 'passwd 에 형식 오류, 중복 계정 이름, NIS 항목 또는 주석이 있음'
+    if (( ${#REQUESTED_UIDS[@]} )); then
+        (( ! ${#USERS[@]} )) || die '--user와 --account를 함께 쓸 수 없습니다.'
+        mapfile -t USERS < <(printf '%s\n' "${!REQUESTED_UIDS[@]}" | LC_ALL=C sort)
+    fi
     (( ${#USERS[@]} )) || return 0
+    uid_mode
     selected=$(printf '%s\n' "${USERS[@]}")
     [[ -z $(sort <<< "$selected" | uniq -d) ]] || die '같은 계정을 두 번 지정'
-    next=$(cce_login_defs_number "$ETC/login.defs" UID_MIN 1000)
+    min=$(cce_login_defs_number "$ETC/login.defs" UID_MIN 1000)
+    next=$min
     max=$(cce_login_defs_number "$ETC/login.defs" UID_MAX 60000)
     for user in "${USERS[@]}"; do
         [[ $(field "$user" 1) == "$user" ]] || die "없는 계정: $user"
@@ -56,10 +67,16 @@ fix_plan() {
             [[ $user != "$me" ]] || die "$user 는 지금 작업 중인 계정: 다른 관리자 계정으로 실행"
         done
         ! grep -Fxq -- "$user" <<< "$(who 2>/dev/null | awk '{ print $1 }')" || die "$user 계정이 로그인 중: 로그아웃 후 실행"
-        while used "$next"; do next=$((next + 1)); done
-        (( next <= max )) || die '사용할 수 있는 번호가 없음'
-        IDS+=("$next"); MAP="$MAP $user=$next"
-        CHANGES+=("$user: UID $uid -> $next")
+        if (( ${#REQUESTED_UIDS[@]} )); then
+            chosen=${REQUESTED_UIDS[$user]}
+            (( chosen >= min && chosen <= max )) && ! used "$chosen" || die "사용할 수 없는 UID: $chosen"
+        else
+            while used "$next"; do next=$((next + 1)); done
+            (( next <= max )) || die '사용할 수 있는 번호가 없음'
+            chosen=$next
+        fi
+        IDS+=("$chosen"); MAP="$MAP $user=$chosen"
+        CHANGES+=("$user: UID $uid -> $chosen")
         log "[확인] $user: 홈 $(field "$user" 6) 과 파일의 주인을 직접 검토 (이전 UID $uid)"
     done
 }
@@ -73,7 +90,7 @@ fix_apply() {
     cp --preserve=all "$ETC/passwd" "$tmp"
     MAP="$MAP" awk -F: -v OFS=: 'BEGIN { n=split(ENVIRON["MAP"], a, " "); for (i=1;i<=n;i++) { split(a[i], p, "="); m[p[1]]=p[2] } }
         $1 in m { $3=m[$1] } { print }' "$old" > "$tmp" || die '새 파일 작성 실패'
-    cmp -s "$ETC/passwd" "$old" || die '작업 중에 passwd 가 바뀜'
+    fix_same "$ETC/passwd" "$old" || die '작업 중에 passwd 가 바뀜'
     replace_file "$tmp" "$ETC/passwd"
     # 검사: 줄 수가 같고 지정한 계정의 번호만 바뀌었는지
     MAP="$MAP" awk -F: 'BEGIN { n=split(ENVIRON["MAP"], a, " "); for (i=1;i<=n;i++) { split(a[i], p, "="); m[p[1]]=p[2] } }

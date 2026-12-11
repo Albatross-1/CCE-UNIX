@@ -89,6 +89,11 @@ def restore(root, records):
 
 def main():
     action, *args = sys.argv[1:]
+    if action == "compare":
+        left, right = args
+        def contents(name):
+            return sys.stdin.buffer.read() if name == "-" else Path(name).read_bytes()
+        sys.exit(0 if contents(left) == contents(right) else 1)
     if action == "check":
         print(json.dumps(checked_result(args[0], int(args[1]), sys.stdin.read()), ensure_ascii=False))
         return

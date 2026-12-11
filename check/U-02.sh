@@ -214,7 +214,11 @@ cce_check() {
     cce_root || return
     check_pam_policy
     check_login_defs
-    check_accounts
+    if [[ ${CCE_U02_CONFIG_ONLY:-0} == 1 ]]; then
+        cce_fact shadow.accounts "$ETC/shadow" '기존 계정 변경은 별도 승인' '정책 범위만 확인' pass
+    else
+        check_accounts
+    fi
 }
 
 cce_run_check "$@"

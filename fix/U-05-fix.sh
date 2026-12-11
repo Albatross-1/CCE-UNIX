@@ -5,12 +5,15 @@
 # [바꾸는 것] /etc/passwd 의 번호 칸만. 계정 삭제나 파일 주인 변경은 하지 않음.
 #             (usermod -u 는 홈 폴더 파일의 주인까지 바꿀 수 있어서 쓰지 않음)
 # [실행] sudo bash fix/U-05-fix.sh --dry-run    (바꿀 내용만 보기)
-#        sudo bash fix/U-05-fix.sh              (적용)
+#        sudo bash fix/U-05-fix.sh --apply --account 계정:새UID
 
 CODE=U-05
 TITLE='root 이외의 UID 0 금지'
 GOAL='root 외 UID 0 계정의 번호 변경'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 2
+
+source "$FIX_DIR/fix_uid_options.sh" || exit 3
+fix_option() { uid_option "$@"; }
 
 PASSWD=$ETC/passwd
 TARGET=$PASSWD
@@ -27,7 +30,7 @@ uid_used() {
 }
 
 fix_plan() {
-    local name next max sessions list
+    local name next min max chosen sessions list
     [[ -f $PASSWD ]] || die "$PASSWD 없음"
     awk -F: 'NF!=7 || $1=="" || $1 ~ /^[+#-]/ || $1 ~ /[[:space:]=]/ || $3 !~ /^[+]?[0-9]+$/ || seen[$1]++ { bad=1 }
              $1=="root" && $3=="0" { root=1 }
@@ -35,20 +38,34 @@ fix_plan() {
         die "$PASSWD 에 형식 오류, 중복 계정, NIS 항목, 주석이 있거나 root(UID 0)가 없음: 직접 확인"
 
     list=$(awk -F: '$1 != "root" && $3 + 0 == 0 { print $1 }' "$PASSWD")
-    [[ -n $list ]] || return 0
+    if [[ -z $list ]]; then
+        (( ! ${#REQUESTED_UIDS[@]} )) || die 'UID 0인 비root 대상이 없습니다.'
+        return 0
+    fi
+    uid_mode
     sessions=$(who 2>/dev/null | awk '{ print $1 }') || sessions=
-    next=$(cce_login_defs_number "$ETC/login.defs" UID_MIN 1000)
+    min=$(cce_login_defs_number "$ETC/login.defs" UID_MIN 1000)
+    next=$min
     max=$(cce_login_defs_number "$ETC/login.defs" UID_MAX 60000)
     while IFS= read -r name; do
         # 지금 사용 중인 계정의 번호를 바꾸면 위험.
         [[ $name != "${SUDO_USER:-}" ]] || die "$name 계정으로 sudo 실행 중: 다른 관리자 계정으로 실행하세요"
         ! grep -Fxq -- "$name" <<< "$sessions" || die "$name 계정이 로그인 중: 로그아웃 후 다시 실행하세요"
-        while uid_used "$next"; do next=$((next + 1)); done
-        (( next <= max )) || die '사용할 수 있는 번호가 없음'
-        NAMES+=("$name"); NEWIDS+=("$next"); MAP="$MAP $name=$next"
-        CHANGES+=("$name: UID 0 -> $next")
+        if (( ${#REQUESTED_UIDS[@]} )); then
+            chosen=${REQUESTED_UIDS[$name]:-}
+            [[ -n $chosen ]] || die "$name 계정의 새 UID를 지정하세요."
+            (( chosen >= min && chosen <= max )) && ! uid_used "$chosen" || die "사용할 수 없는 UID: $chosen"
+        else
+            while uid_used "$next"; do next=$((next + 1)); done
+            (( next <= max )) || die '사용할 수 있는 번호가 없음'
+            chosen=$next
+        fi
+        NAMES+=("$name"); NEWIDS+=("$chosen"); MAP="$MAP $name=$chosen"
+        CHANGES+=("$name: UID 0 -> $chosen")
         log "[확인] $name: 홈 폴더와 파일의 주인, 기본 그룹은 직접 검토"
     done <<< "$list"
+    (( ! ${#REQUESTED_UIDS[@]} || ${#REQUESTED_UIDS[@]} == ${#NAMES[@]} )) ||
+        die 'UID 0 대상이 아닌 계정이 지정됐습니다.'
 }
 
 # 새 파일 만들기: 대상 계정의 3번째 칸만 바꿈
@@ -80,7 +97,7 @@ fix_apply() {
     local tmp=$REPLY
     cp --preserve=all "$PASSWD" "$tmp"            # 권한·주인을 똑같이 맞춘 빈 틀
     change_ids "$old" > "$tmp" || die '새 파일 작성 실패'
-    cmp -s "$PASSWD" "$old" || die '작업 중에 passwd 가 바뀜: 다시 실행하세요'
+    fix_same "$PASSWD" "$old" || die '작업 중에 passwd 가 바뀜: 다시 실행하세요'
     replace_file "$tmp" "$PASSWD"
     verify "$old" || die '적용 후 검증 실패'
     ! command -v nscd >/dev/null 2>&1 || nscd -i passwd >/dev/null 2>&1 || true   # 기억해 둔 옛 명단 지우기

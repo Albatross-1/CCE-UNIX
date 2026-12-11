@@ -17,8 +17,8 @@ APPLIED=0
 COMMITTED=0
 NOT_RELOADED=0
 BACKUP_ID=
-BEFORE=
-AFTER=
+BEFORE_CHECK=
+AFTER_CHECK=
 MESSAGES=()
 CHANGES=()
 SAVED=()
@@ -31,6 +31,7 @@ say() { printf '%s\n' "$*" >&2; }
 make_temp() { REPLY=$(mktemp "$@") || die '임시 파일 생성 실패'; TEMPS+=("$REPLY"); }
 
 state() { python3 "$STATE" "$@"; }
+fix_same() { state compare "$1" "$2"; }
 backup_file() {
     local file=$1 name=${2:-${#SAVED[@]}_${1##*/}}
     state backup "$BACKUP" "$CODE" "$file" "$name" "${3:-file}" || die "백업 실패: $file"
@@ -68,7 +69,7 @@ backup_side_effects() {
                 fi
             done ;;
         U-02|U-03)
-            if command -v authselect >/dev/null 2>&1; then
+            if [[ ${PAM_BACKEND:-authselect} == authselect* ]] && command -v authselect >/dev/null 2>&1; then
                 authselect current --raw > "$BACKUP/authselect-before"
             fi ;;
         U-06)
@@ -88,10 +89,33 @@ backup_side_effects() {
 restore() {
     local kind=$1 unit current feature
     if [[ $kind == explicit ]]; then state validate "$BACKUP" "$CODE" || return 3; fi
+    if [[ -f $BACKUP/pam-profiles ]]; then
+        local -a profiles
+        mapfile -t profiles < "$BACKUP/pam-profiles"
+        if (( ${#profiles[@]} )); then
+            DEBIAN_FRONTEND=noninteractive pam-auth-update --disable "${profiles[@]}" >&2 || return 3
+        fi
+    fi
     if [[ -f $BACKUP/authselect-before ]]; then
         read -r -a original < "$BACKUP/authselect-before" || return 3
         current=$(authselect current --raw) || return 3
-        if [[ $current != "${original[*]}" ]]; then
+        if [[ -f $BACKUP/authselect-custom ]]; then
+            local profile
+            read -r profile < "$BACKUP/authselect-custom" || return 3
+            [[ $profile == cce-u02-"$BACKUP_ID" ]] || return 3
+            local -a selected=("custom/$profile" "${original[@]:1}")
+            if [[ $current == "${selected[*]}" ]]; then
+                authselect select "${original[@]}" >&2 || return 3
+            elif [[ $current != "${original[*]}" ]]; then
+                return 3
+            fi
+            local profile_directory=/etc/authselect/custom/$profile
+            if [[ -d $profile_directory && ! -L $profile_directory ]]; then
+                [[ -f $profile_directory/.cce-backup-id &&
+                   $(<"$profile_directory/.cce-backup-id") == "$BACKUP_ID" ]] || return 3
+                rm -r -- "$profile_directory" || return 3
+            fi
+        elif [[ $current != "${original[*]}" ]]; then
             feature=with-faillock
             [[ $CODE != U-02 ]] || feature=with-pwhistory
             if [[ $current == "${original[*]} $feature" ]]; then
@@ -101,7 +125,7 @@ restore() {
             fi
         fi
     fi
-    state restore "$BACKUP" "$CODE" "$kind" || return 3
+    state restore "$BACKUP" "$CODE" validated || return 3
     if [[ -f $BACKUP/ssh-unit ]]; then
         read -r unit < "$BACKUP/ssh-unit" || return 3
         [[ $unit == ssh || $unit == sshd ]] || return 3
@@ -131,7 +155,7 @@ report() {
     local file
     for file in "${TEMPS[@]}" "${LOCKS[@]}"; do rm -f -- "$file"; done
     summary=$(IFS=$'\n'; printf '%s' "${MESSAGES[*]}")
-    printf '%s\0' "$BEFORE" "$AFTER" "$summary" "${CHANGES[@]}" |
+    printf '%s\0' "$BEFORE_CHECK" "$AFTER_CHECK" "$summary" "${CHANGES[@]}" |
         state report "$CODE" "$TITLE" "$OPERATION" "$OUTCOME" "$REASON" "$BACKUP_ID" "$CHANGED" "$ROLLBACK" >&"$REPORT_FD" || rc=3
     exit "$rc"
 }
@@ -183,11 +207,11 @@ fix_main() {
         BACKUP="$backup_root/$CODE/$BACKUP_ID"
         [[ -f $BACKUP/manifest.json ]] || die '해당 항목의 백업이 없습니다.'
         EXIT_STATUS=3 OUTCOME=error REASON=restore_failed ROLLBACK=failed
-        run_check && BEFORE=$CHECK_OUT
+        run_check && BEFORE_CHECK=$CHECK_OUT
         restore explicit || die '지정한 백업을 복구하지 못했습니다.'
         CHANGED=true ROLLBACK=restored
         run_check || die '복구 후 점검 결과를 읽지 못했습니다.'
-        AFTER=$CHECK_OUT OUTCOME=rolled_back REASON=rollback_completed
+        AFTER_CHECK=$CHECK_OUT OUTCOME=rolled_back REASON=rollback_completed
         return 0
     fi
     if [[ $OPERATION == apply ]]; then
@@ -201,7 +225,7 @@ fix_main() {
     fix_plan >&2
     EXIT_STATUS=3 OUTCOME=error REASON=check_error
     run_check || die '점검 JSON과 종료 코드를 확인하세요.'
-    BEFORE=$CHECK_OUT
+    BEFORE_CHECK=$CHECK_OUT
     if [[ $OPERATION == dry-run ]]; then
         OUTCOME=planned REASON=dry_run
         return 0
@@ -228,7 +252,7 @@ fix_main() {
     CHANGED=true
     REASON=check_error
     run_check || die '적용 후 점검 결과를 읽지 못했습니다.'
-    AFTER=$CHECK_OUT
+    AFTER_CHECK=$CHECK_OUT
     if (( CHECK_RC || NOT_RELOADED )); then
         OUTCOME=incomplete REASON=recheck_not_met
         return 1
