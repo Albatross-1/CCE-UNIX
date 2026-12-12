@@ -205,6 +205,10 @@ fix_main() {
         esac
     done
     OPERATION=${requested:-dry-run}
+    if [[ ${FIX_GUIDE_ONLY:-0} == 1 ]]; then
+        REASON=manual_action_required
+        die '수동 조치 항목입니다. --describe로 조치 및 복구 명령을 확인하세요.'
+    fi
     (( EUID == 0 )) || die 'sudo로 실행하세요.'
     [[ $(uname -s) == Linux ]] || die 'Linux 전용 스크립트입니다.'
     FIX_POLICY=$(state policy "$CODE" "$policy_json") || die '정책 JSON을 확인하세요.'
