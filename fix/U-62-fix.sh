@@ -14,12 +14,19 @@ FIX_METADATA='{
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 3
 
 TARGET=$ETC/issue
+MOTD=$ETC/motd
+ADD_MOTD=0
 ISSUE_NET=$ETC/issue.net
 DROPIN=$ETC/ssh/sshd_config.d/00-cce-u62.conf
 export CCE_U62_LOCAL_ONLY=1
 
 fix_plan() {
     local file
+    [[ ! -L $MOTD && ( ! -e $MOTD || -f $MOTD ) ]] || die 'motd 경로를 확인하세요.'
+    if [[ ! -f $MOTD || $'\n'$(<"$MOTD")$'\n' != *$'\n'"$FIX_POLICY"$'\n'* ]]; then
+        CHANGES+=("$MOTD: 기관 로그인 경고 문구 추가")
+        ADD_MOTD=1
+    fi
     for file in "$TARGET" "$ISSUE_NET"; do
         if [[ ! -f $file || $(<"$file") != "$FIX_POLICY" ]]; then
             CHANGES+=("$file: 기관 로그인 경고 문구 적용")
@@ -42,6 +49,18 @@ fix_apply() {
     backup_file "$TARGET" issue.original link
     backup_file "$ISSUE_NET" issue-net.original link
     if command -v sshd >/dev/null; then backup_file "$DROPIN"; fi
+    if (( ADD_MOTD )); then
+        backup_file "$MOTD" motd.original
+        make_temp "$MOTD.cce.XXXXXX"
+        if [[ -f $MOTD ]]; then
+            cp -a -- "$MOTD" "$REPLY"
+            if [[ -s $REPLY && -n $(tail -c 1 "$REPLY") ]]; then printf '\n' >> "$REPLY"; fi
+        else
+            chmod 0644 "$REPLY"
+        fi
+        printf '%s\n' "$FIX_POLICY" >> "$REPLY"
+        replace_file "$REPLY" "$MOTD"
+    fi
     for file in "$TARGET" "$ISSUE_NET"; do
         make_temp "$file.cce.XXXXXX"
         printf '%s\n' "$FIX_POLICY" > "$REPLY"

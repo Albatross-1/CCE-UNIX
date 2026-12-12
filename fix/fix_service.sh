@@ -38,6 +38,11 @@ fix_plan() {
     local -A seen=()
     run_check || die '원래 점검 결과를 확인할 수 없습니다.'
     (( CHECK_RC == 0 )) && return 0
+    if [[ $CODE == U-43 && $CHECK_RC == 2 ]] &&
+        printf '%s' "$CHECK_OUT" | state nis-only; then
+        plan_path "$ETC/nsswitch.conf" 0 0644 nis
+        return 0
+    fi
     (( CHECK_RC == 1 )) || die '판정에 필요한 근거가 부족합니다. 수동 확인이 필요합니다.'
     facts=$(printf '%s' "$CHECK_OUT" | state failed-facts) || die '서비스 점검 근거를 읽지 못했습니다.'
     cce_service_rule "$CODE" || die '서비스 조치 범위를 확인할 수 없습니다.'

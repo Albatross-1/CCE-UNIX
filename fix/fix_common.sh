@@ -268,6 +268,10 @@ fix_main() {
     fi
     if (( ! ${#CHANGES[@]} )); then
         OUTCOME=no_change REASON=no_change_needed
+        if [[ $CODE == U-21 && $CHECK_RC == 2 ]] &&
+            printf '%s' "$CHECK_OUT" | state not-applicable; then
+            return 0
+        fi
         if (( CHECK_RC )); then OUTCOME=incomplete REASON=manual_action_required; return 1; fi
         return 0
     fi

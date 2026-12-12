@@ -140,6 +140,20 @@ def rewrite(path, transform, value):
     elif transform == "trust":
         lines = ["# CCE disabled: " + line if any(word.startswith("+") for word in line.split("#", 1)[0].split())
                  else line for line in lines]
+    elif transform == "nis":
+        # Drop only the nis source and its associated NSS actions, preserving comments.
+        source = re.compile(r"(?<!\S)nis(?=[ \t\[]|$)(?:[ \t]*\[[^\]]*\])*[ \t]*")
+        for index, line in enumerate(lines):
+            body, marker, comment = line.partition("#")
+            database, colon, sources = body.partition(":")
+            if not colon:
+                continue
+            updated = source.sub("", sources)
+            if sources != updated:
+                if not updated.strip():
+                    lines[index] = "# CCE disabled: " + line
+                else:
+                    lines[index] = database + colon + updated + marker + comment
     elif transform == "inetd":
         service = re.compile(value)
         for index, line in enumerate(lines):
@@ -203,6 +217,16 @@ def main():
     if action == "check":
         print(json.dumps(checked_result(args[0], int(args[1]), sys.stdin.read()), ensure_ascii=False))
         return
+    if action == "not-applicable":
+        sys.exit(0 if json.load(sys.stdin)["assessment"] == "not_applicable" else 1)
+    if action == "nis-only":
+        report = json.load(sys.stdin)
+        issues = [item for item in report["evidence_items"] if item["result"] != "pass"]
+        eligible = (report["reason_code"] == "nis_reference_requires_review" and len(issues) == 1
+                    and issues[0]["key"] == "nis.nsswitch"
+                    and all(re.fullmatch(r"[^:\s]+:nis", ref) for ref in issues[0]["observed"].splitlines())
+                    and issues[0]["observed"])
+        sys.exit(0 if eligible else 1)
     if action == "status":
         print(json.load(sys.stdin)["status"])
         return

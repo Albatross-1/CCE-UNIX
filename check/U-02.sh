@@ -207,7 +207,7 @@ check_accounts() {
         fi
         cce_record "shadow.$user.aging" "$src" "$expected" "$observed" "$result"
     done < "$src"
-    (( count )) || cce_record shadow.accounts "$src" "$expected" '비밀번호가 설정된 계정 없음' manual
+    (( count )) || cce_record shadow.accounts "$src" "$expected" '비밀번호 로그인 계정 없음' pass
 }
 
 cce_check() {

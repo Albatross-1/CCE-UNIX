@@ -339,6 +339,7 @@ cce_check() {
         cce_root || return
         local etc=${ETC_DIR:-/etc} output effective
         banner_file console "$etc/issue"
+        banner_file console "$etc/motd"
         banner_file ssh "$etc/issue.net"
         if command -v sshd >/dev/null; then
             if output=$(cce_cmd sshd -T); then
