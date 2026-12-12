@@ -22,6 +22,9 @@ export CCE_U62_LOCAL_ONLY=1
 
 fix_plan() {
     local file
+    if cce_managed_motd "$ETC"; then
+        MOTD=$ETC/motd.d/00-cce-u62
+    fi
     [[ ! -L $MOTD && ( ! -e $MOTD || -f $MOTD ) ]] || die 'motd 경로를 확인하세요.'
     if [[ ! -f $MOTD || $'\n'$(<"$MOTD")$'\n' != *$'\n'"$FIX_POLICY"$'\n'* ]]; then
         CHANGES+=("$MOTD: 기관 로그인 경고 문구 추가")

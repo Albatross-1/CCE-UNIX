@@ -21,17 +21,31 @@ banner_record() {
 }
 
 banner_file() {
-    local service=$1 file=$2 message=
-    if [[ $file != /* ]]; then
-        cce_manual "banner.$service" "$service" '경고 배너 파일의 절대 경로를 확인하지 못했습니다.'
-        return
+    local service=$1 file message= part
+    shift
+    for file in "$@"; do
+        if [[ $file != /* ]]; then
+            cce_manual "banner.$service" "$service" '경고 배너 파일의 절대 경로를 확인하지 못했습니다.'
+            return
+        fi
+        [[ -e $file || -L $file ]] || continue
+        if ! cce_check_file "$file" || ! part=$(cat -- "$file" 2>/dev/null); then
+            cce_manual "banner.$service" "$file" '경고 배너 파일을 읽지 못했습니다.'
+            return
+        fi
+        message+=$'\n'"$part"
+    done
+    banner_record "$service" "$*" "$message"
+}
+
+check_motd() {
+    local etc=$1 notice=$1/motd.d/00-cce-u62
+    if cce_managed_motd "$etc" && [[ -f $notice && ! -L $notice ]]; then
+        # 생성된 배너의 제품 정보 노출도 함께 확인한다.
+        banner_file console "$etc/motd" "$notice"
+    else
+        banner_file console "$etc/motd"
     fi
-    if [[ -e $file || -L $file ]] &&
-        { ! cce_check_file "$file" || ! message=$(cat -- "$file" 2>/dev/null); }; then
-        cce_manual "banner.$service" "$file" '경고 배너 파일을 읽지 못했습니다.'
-        return
-    fi
-    banner_record "$service" "$file" "$message"
 }
 
 banner_unused() {
@@ -339,7 +353,7 @@ cce_check() {
         cce_root || return
         local etc=${ETC_DIR:-/etc} output effective
         banner_file console "$etc/issue"
-        banner_file console "$etc/motd"
+        check_motd "$etc"
         banner_file ssh "$etc/issue.net"
         if command -v sshd >/dev/null; then
             if output=$(cce_cmd sshd -T); then
@@ -357,7 +371,7 @@ cce_check() {
     fi
     cce_network || return
     banner_file console /etc/issue
-    banner_file console /etc/motd
+    check_motd /etc
     check_ssh_banner
     check_telnet_banner
     check_ftp_banner

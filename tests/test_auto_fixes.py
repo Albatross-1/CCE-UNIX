@@ -233,6 +233,41 @@ class AutomaticFixTests(unittest.TestCase):
         motd = self.write(self.etc / "motd", "Existing notice")
         self.cycle(62, lambda: self.file_state(motd))
 
+    def test_u62_update_motd(self):
+        self.env["CCE_U62_LOCAL_ONLY"] = "1"
+        generated = self.write(self.root / "var/lib/update-motd/motd", "System updates available")
+        link = self.etc / "motd"
+        link.symlink_to(generated)
+        notice = self.etc / "motd.d/00-cce-u62"
+        notice.parent.mkdir()
+        # Present the AL2023 link text while keeping the generated file inside the fixture.
+        self.write(self.bin / "readlink", '#!/bin/bash\nif [[ $1 == -- && $2 == "$ETC_DIR/motd" ]]; then\n'
+                   '  echo /var/lib/update-motd/motd\nelse exec /usr/bin/readlink "$@"; fi\n', 0o755)
+        options = ("--backup-root", str(self.backup))
+        rc, report, err = self.invoke(62, fix=True, args=(*options, "--apply"))
+        self.assertEqual(rc, 0, (report, err))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(generated.read_text(), "System updates available")
+        self.assertIn("Authorized access", notice.read_text())
+        generated.write_text("New updates available")
+        self.assertEqual(self.invoke(62)[0], 0)
+        rc, again, _ = self.invoke(62, fix=True, args=(*options, "--apply"))
+        self.assertEqual((rc, again["outcome"]), (0, "no_change"))
+        generated.write_text("Linux 6.1")
+        self.assertEqual(self.invoke(62)[0], 1)
+        rollback = (*options, "--rollback", "--backup-id", report["backup_id"])
+        self.assertEqual(self.invoke(62, fix=True, args=rollback)[0], 0)
+        self.assertFalse(notice.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(generated.read_text(), "Linux 6.1")
+
+    def test_u62_rejects_unmanaged_link(self):
+        target = self.write(self.root / "unrelated", "keep")
+        (self.etc / "motd").symlink_to(target)
+        (self.etc / "motd.d").mkdir()
+        self.assertEqual(self.invoke(62, fix=True, args=("--apply", "--backup-root", str(self.backup)))[0], 2)
+        self.assertEqual(target.read_text(), "keep")
+
     def test_u04_locked_prefix(self):
         self.write(self.etc / "passwd", "alice:x:1000:1000::/:/bin/bash\n")
         shadow = self.write(self.etc / "shadow", "alice:!locked:::::::\nbob:*disabled:::::::\n")

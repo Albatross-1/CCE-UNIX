@@ -132,3 +132,9 @@ cce_config_word_values() {
         ($1 "") == (ENVIRON["CCE_CONFIG_KEY"] "") && NF >= 2 { print $2 }
     ' < "$1"
 }
+
+# AL2023의 update-motd는 링크 대상 파일을 주기적으로 교체한다.
+cce_managed_motd() {
+    [[ -L $1/motd && $(readlink -- "$1/motd") == /var/lib/update-motd/motd &&
+       -d $1/motd.d && ! -L $1/motd.d ]]
+}
