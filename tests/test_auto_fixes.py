@@ -191,10 +191,65 @@ class AutomaticFixTests(unittest.TestCase):
     def test_u43_nis(self):
         self.set_service("ypbind")
         self.cycle(43, self.units_file.read_text)
-        self.units_file.write_text("{}")
-        self.write(self.etc / "nsswitch.conf", "passwd: files nis\n")
+
+    def test_u43_nss_only(self):
+        original = "passwd: files nis [NOTFOUND=return] sss # nis\nnetgroup: nis\n"
+        path = self.write(self.etc / "nsswitch.conf", original)
+        options = ("--backup-root", str(self.backup))
         self.assertEqual(self.invoke(43)[0], 2)
-        self.assertEqual(self.invoke(43, fix=True)[0], 2)
+        self.assertEqual(self.invoke(43, fix=True, args=options)[0], 0)
+        self.assertEqual(self.invoke(43, fix=True, args=(*options, "--apply"))[0], 2)
+        self.assertEqual(path.read_text(), original)
+        rc, report, err = self.invoke(43, fix=True, args=(*options, "--apply", "--accept-access-impact"))
+        self.assertEqual(rc, 0, (report, err))
+        self.assertEqual(self.invoke(43)[0], 0)
+        self.assertEqual(path.read_text(), "passwd: files sss # nis\n# CCE disabled: netgroup: nis\n")
+        rollback = (*options, "--rollback", "--backup-id", report["backup_id"])
+        self.assertEqual(self.invoke(43, fix=True, args=rollback)[0], 0)
+        self.assertEqual(path.read_text(), original)
+        path.write_text("passwd: files nisplus\n")
+        self.assertEqual(self.invoke(43, fix=True, args=options)[0], 2)
+
+    def test_u38_allowed_services(self):
+        self.set_service("chronyd")
+        opts = ("--apply", "--accept-access-impact", "--backup-root", str(self.backup))
+        allowed = ("--allow-services", "chronyd,systemd-resolved")
+        self.assertEqual(self.invoke(38, fix=True, args=(*opts, "--allow-services", "named"))[0], 2)
+        rc, report, err = self.invoke(38, fix=True, args=(*opts, *allowed))
+        self.assertEqual((rc, report["outcome"]), (0, "no_change"), err)
+        self.assertEqual(self.invoke(38, args=allowed)[0], 0)
+
+    def test_u21_journald_only(self):
+        self.set_service("systemd-journald")
+        self.assertEqual(self.invoke(21)[0], 2)
+        rc, report, err = self.invoke(21, fix=True, args=("--apply", "--backup-root", str(self.backup)))
+        self.assertEqual((rc, report["outcome"], report["assessment"]), (0, "no_change", "not_applicable"), err)
+
+    def test_u62_motd(self):
+        self.env["CCE_U62_LOCAL_ONLY"] = "1"
+        notice = "Authorized access only. Activity may be monitored.\n"
+        for name in ("issue", "issue.net"):
+            self.write(self.etc / name, notice)
+        motd = self.write(self.etc / "motd", "Existing notice")
+        self.cycle(62, lambda: self.file_state(motd))
+
+    def test_u04_locked_prefix(self):
+        self.write(self.etc / "passwd", "alice:x:1000:1000::/:/bin/bash\n")
+        shadow = self.write(self.etc / "shadow", "alice:!locked:::::::\nbob:*disabled:::::::\n")
+        self.assertEqual(self.invoke(4)[0], 0)
+        shadow.write_text("alice:plain:::::::\n")
+        self.assertEqual(self.invoke(4)[0], 1)
+
+    def test_u02_without_password_logins(self):
+        self.write(self.etc / "pam.d/common-password",
+                   "password requisite pam_pwquality.so minlen=8 dcredit=-1 ucredit=-1 lcredit=-1 ocredit=-1 enforce_for_root\n"
+                   "password required pam_pwhistory.so remember=4 enforce_for_root\npassword required pam_unix.so\n")
+        self.write(self.etc / "login.defs", "PASS_MIN_DAYS 1\nPASS_MAX_DAYS 90\n")
+        self.assertEqual(self.invoke(2)[0], 2)
+        self.write(self.etc / "shadow", "alice:!!:::::::\n")
+        rc, report, _ = self.invoke(2)
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["evidence_items"][-1]["observed"], "비밀번호 로그인 계정 없음")
 
     def test_u44_tftp_and_talk(self):
         self.set_service("tftpd-hpa", state=("static", "active"))

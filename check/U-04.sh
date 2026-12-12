@@ -18,17 +18,14 @@ add() { printf -v "$1" '%s' "${!1:+${!1},}$2"; }
 
 # 비밀번호 칸의 종류를 알려줌: locked(잠김) empty(비어 있음) hashed(암호화) plain(그대로 보임)
 classify() {
-    local value=$1 locked=0
+    local value=$1
     [[ -n $value ]] || { echo empty; return; }
     case "$value" in
-        '*'|NP|'*NP*'|UP) echo locked; return ;;
-        '*LK*'*) locked=1; value=${value#'*LK*'} ;;
-        '!'*|'*'*) locked=1; while [[ $value == '!'* || $value == '*'* ]]; do value=${value:1}; done ;;
+        '!'*|'*'*|NP|UP) echo locked; return ;;
     esac
     local modern='^\$[0-9A-Za-z_-]+\$.+'                 # $6$..., $y$... 같은 요즘 암호화 모양
     local old='^[./0-9A-Za-z]{13}([./0-9A-Za-z]{11})*$'  # 옛날 암호화 모양
-    if [[ -z $value ]] && (( locked )); then echo locked
-    elif [[ $value =~ $modern || $value =~ $old ]]; then echo hashed
+    if [[ $value =~ $modern || $value =~ $old ]]; then echo hashed
     else echo plain; fi
 }
 
