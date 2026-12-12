@@ -116,8 +116,10 @@ def describe(code, title, script, raw):
         "title": title,
         **metadata,
         "requires_consent": consent is not None,
-        "command_template": command,
-        "rollback_command": command[:2] + ["--rollback", "--backup-id", "<backup_id>"],
+        "command_template": metadata.get("command_template", command),
+        "rollback_command": metadata.get(
+            "rollback_command", command[:2] + ["--rollback", "--backup-id", "<backup_id>"]
+        ),
     }
 
 
