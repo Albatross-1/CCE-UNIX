@@ -8,17 +8,17 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 readonly cce_title='NIS, NIS+ 점검'
 
 cce_check() {
-    local nis_names='ypserv|ypbind|ypxfrd|yppasswdd|rpc\.yppasswdd|rpc\.ypupdated|nis|nisplus|nisd|rpc\.nisd|nis_cachemgr'
     local etc=${ETC_DIR:-/etc} proc= name nss_sources= compat= result=pass network=미확인
     local binding=조회도구없음 output rc directory file
     local -a modules=() roots=()
     cce_root || return
 
-    if cce_network boot && cce_service "$nis_names" 'tcp|udp' '0'; then
+    cce_service_rule U-43
+    if cce_network boot && cce_service "$CCE_UNIT_NAMES" "$CCE_PROTO" "$CCE_PORTS"; then
         network="활성 유닛 ${#service_active[@]}개, 자동시작 ${#service_enabled[@]}개, 리스너 ${#service_sockets[@]}개"
         if cce_service_present; then result=fail; fi
     fi
-    output=$(cce_cmd pgrep -lx "$nis_names") && proc=$output
+    output=$(cce_cmd pgrep -lx "$CCE_UNIT_NAMES") && proc=$output
     rc=$?
     if [[ $rc != 0 && $rc != 1 ]]; then
         cce_manual nis.process pgrep '관련 프로세스를 확인하지 못했습니다.'

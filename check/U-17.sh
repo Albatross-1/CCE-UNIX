@@ -7,13 +7,14 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux modes || exi
 cce_check() {
   cce_root || return
 
+  local etc=${ETC_DIR:-/etc}
   local expected='root 소유, 기타 사용자 쓰기 권한 없음'
   local directory scan_file entry target metadata uid gid mode
   local checked=0 failed=0 incomplete=0
   local -a roots=()
   local -A seen=()
 
-  for directory in /etc/systemd/system /etc/rc.d /etc/init.d /etc/rc[0-6S].d; do
+  for directory in "$etc/systemd/system" "$etc/rc.d" "$etc/init.d" "$etc"/rc[0-6S].d; do
     [[ -d $directory ]] && roots+=("$directory")
   done
 
@@ -42,7 +43,7 @@ cce_check() {
     fi
 
     # systemd에서 /dev/null로 연결된 유닛은 마스킹된 상태다.
-    if [[ $entry == /etc/systemd/system/* && $target == /dev/null ]]; then
+    if [[ $entry == "$etc"/systemd/system/* && $target == /dev/null ]]; then
       continue
     fi
 
@@ -73,7 +74,7 @@ cce_check() {
 
     (( checked += 1 ))
     if [[ $uid != 0 ]] || (( (8#$mode & 0002) != 0 )); then
-      cce_fact file.startup.permissions "$target" "$expected" \
+      cce_record file.startup.permissions "$target" "$expected" \
         "UID $uid, GID $gid, 권한 $mode" fail
       (( failed += 1 ))
     fi

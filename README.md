@@ -178,3 +178,13 @@ sudo bash check/U-53.sh
 - U-64는 `--policy FILE`로 원격 호스트에 있는 승인된 패치 검토 기록을 받으며, 이 JSON을 읽을 때 `jq`를 사용합니다. JSON의 문자열 필드는 `os_id`, `os_version`, `kernel_release`, `policy_reference`, `supported_until`, `last_review`입니다. 날짜는 `YYYY-MM-DD`, `review_interval_days`는 양의 정수, `vendor_advisories_applied`는 검토 후 적용 여부를 나타내는 불리언입니다. 벤더 지원 기간과 권고사항 적용 기록을 파일에 기입하면 스크립트가 실행 중인 OS·커널과 검토 주기를 대조합니다.
 - U-65는 `--approved-source SOURCE`를 반복해 승인된 NTP 서버를 받습니다. 현재 선택된 피어와 대조할 수 있도록 IP 주소를 사용할 수 있습니다. Chrony와 systemd-timesyncd에서 구성된 원본 호스트명을 확인할 수 있는 경우 호스트명도 사용할 수 있습니다.
 - U-66은 `--policy FILE`로 승인된 로깅 규칙을 받습니다. 파일에 `authpriv.* /var/log/secure`처럼 rsyslog selector와 목적지를 한 줄에 하나씩 입력합니다. `journal persistent` 행은 디스크 저널에 현재 부팅 기록이 있는지 확인합니다. 원격 수집기 수신과 복합 rsyslog ruleset은 수동 확인이 필요합니다.
+
+### 추가 자동 조치
+
+U-14·17·24·27·30·31·34·36·38·43·44·52·67은 기본 미리보기와 백업 ID 롤백을 지원합니다. `--describe`에서 변경 범위와 영향을 확인할 수 있습니다.
+
+- U-14·17·30·31은 관리 경로, 시작 스크립트, 로그인 기본 권한 또는 홈 접근에 영향을 주므로 `--accept-access-impact`가 필요합니다.
+- U-27·34·36·38·43·44·52는 레거시 접속, 신뢰 설정 또는 NIS 인증에 영향을 줄 수 있어 같은 동의가 필요합니다. U-36 동의에는 r 계열 서비스 미사용 확인이 포함됩니다. U-38은 NTP·DNS·SNMP를 변경하지 않으며 U-43의 NSS 참조만 발견된 판정은 수동 확인으로 유지합니다.
+- U-67은 로그 작성 계정의 접근이 제한될 수 있어 같은 동의가 필요합니다. U-24는 환경 파일의 소유자와 초과 쓰기 권한을 점검 기준에 맞춥니다.
+
+자동 조치는 점검으로 확인한 경로와 유닛, 단순 inetd·xinetd 설정을 대상으로 합니다. 공유 홈, 복합 셸 설정, 관리 유닛을 특정할 수 없는 리스너는 운영자가 검토합니다.
