@@ -216,7 +216,7 @@ fix_main() {
     fi
     if [[ $OPERATION == apply ]]; then
         case $CODE in
-            U-01|U-03|U-06|U-14|U-17|U-27|U-30|U-31|U-34|U-36|U-38|U-43|U-44|U-52|U-67) (( consent )) || die '--accept-access-impact 동의가 필요합니다.' ;;
+            U-01|U-03|U-06|U-27|U-34|U-36|U-38|U-43|U-44|U-52) (( consent )) || die '--accept-access-impact 동의가 필요합니다.' ;;
             U-18)
                 if [[ -z $FIX_POLICY ]]; then
                     FIX_POLICY=inspect

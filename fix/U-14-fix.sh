@@ -5,7 +5,7 @@ FIX_METADATA='{
   "mode": "auto",
   "description": "점검에서 찾은 디렉터리의 소유권과 권한을 제한합니다.",
   "impact": "root 로그인이나 관리자 작업에 쓰이는 경로의 소유권과 쓰기 권한이 달라집니다.",
-  "consent_flag": "--accept-access-impact",
+  "consent_flag": null,
   "inputs": []
 }'
 source "$(dirname -- "${BASH_SOURCE[0]}")/fix_common.sh" || exit 3

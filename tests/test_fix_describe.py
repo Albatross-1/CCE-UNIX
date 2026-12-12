@@ -13,7 +13,7 @@ CONSENT = {
     "U-03": "--accept-access-impact",
     "U-06": "--accept-access-impact",
     "U-18": "--accept-shadow-group-impact",
-    **dict.fromkeys(("U-14", "U-17", "U-27", "U-30", "U-31", "U-34", "U-36", "U-38", "U-43", "U-44", "U-52", "U-67"),
+    **dict.fromkeys(("U-27", "U-34", "U-36", "U-38", "U-43", "U-44", "U-52"),
                     "--accept-access-impact"),
 }
 
