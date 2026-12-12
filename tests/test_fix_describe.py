@@ -6,13 +6,15 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AUTO = "01 02 03 04 06 12 16 18 19 20 21 22 29 37 62".split()
+AUTO = "01 02 03 04 06 12 14 16 17 18 19 20 21 22 24 27 29 30 31 34 36 37 38 43 44 52 62 67".split()
 MANUAL = "05 07 08 09 10 11 13".split()
 CONSENT = {
     "U-01": "--accept-access-impact",
     "U-03": "--accept-access-impact",
     "U-06": "--accept-access-impact",
     "U-18": "--accept-shadow-group-impact",
+    **dict.fromkeys(("U-27", "U-34", "U-36", "U-38", "U-43", "U-44", "U-52"),
+                    "--accept-access-impact"),
 }
 
 

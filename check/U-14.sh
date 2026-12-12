@@ -22,10 +22,10 @@ cce_check() {
   IFS=: read -r _ _ _ _ _ root_home _ <<<"$passwd_entry"
 
   if [[ -z $root_home || ! -d $root_home ]]; then
-    cce_fact account.root.home /etc/passwd '존재하는 홈 디렉터리' "${root_home:-확인 불가}" fail
+    cce_record account.root.home /etc/passwd '존재하는 홈 디렉터리' "${root_home:-확인 불가}" fail
     failed=true
   else
-    metadata=$(cce_file_stat "$root_home") || {
+    metadata=$(cce_file_stat "$root_home" follow) || {
       cce_manual account.root.home "$root_home" 'root 홈 디렉터리의 소유자와 권한을 확인할 수 없습니다.' manual_review_required
       return
     }
@@ -35,7 +35,7 @@ cce_check() {
     if cce_mode_ok "$uid" "$mode" 0755 0; then
       cce_fact account.root.home "$root_home" 'root 소유, 그룹 및 기타 사용자 쓰기 금지' "$metadata" pass
     else
-      cce_fact account.root.home "$root_home" 'root 소유, 그룹 및 기타 사용자 쓰기 금지' "$metadata" fail
+      cce_record account.root.home "$root_home" 'root 소유, 그룹 및 기타 사용자 쓰기 금지' "$metadata" fail
       failed=true
     fi
   fi
@@ -47,14 +47,14 @@ cce_check() {
   }
 
   if [[ -z $root_path ]]; then
-    cce_fact path.root 'root 로그인 환경' '현재 디렉터리가 포함되지 않은 PATH' 'PATH가 비어 있음' fail
+    cce_record path.root 'root 로그인 환경' '현재 디렉터리가 포함되지 않은 PATH' 'PATH가 비어 있음' fail
     failed=true
   else
     IFS=: read -r -a path_dirs <<<"$root_path"
 
     # PATH 앞부분 또는 중간의 빈 항목은 현재 디렉터리를 의미한다.
     if [[ $root_path == :* || $root_path == *::* ]]; then
-      cce_fact path.current_directory 'root PATH' '현재 디렉터리는 PATH 끝에만 허용' "$root_path" fail
+      cce_record path.current_directory 'root PATH' '현재 디렉터리는 PATH 끝에만 허용' "$root_path" fail
       failed=true
     fi
 
@@ -66,7 +66,7 @@ cce_check() {
         if (( index == ${#path_dirs[@]} - 1 )); then
           cce_fact path.current_directory 'root PATH' '현재 디렉터리는 PATH 끝에만 허용' "$root_path" pass
         else
-          cce_fact path.current_directory 'root PATH' '현재 디렉터리는 PATH 끝에만 허용' "$root_path" fail
+          cce_record path.current_directory 'root PATH' '현재 디렉터리는 PATH 끝에만 허용' "$root_path" fail
           failed=true
         fi
         continue
@@ -79,24 +79,24 @@ cce_check() {
           continue
         fi
 
-        cce_fact path.current_directory 'root PATH' '현재 디렉터리는 PATH 끝에만 허용' "$root_path" fail
+        cce_record path.current_directory 'root PATH' '현재 디렉터리는 PATH 끝에만 허용' "$root_path" fail
         failed=true
         continue
       fi
 
       if [[ $directory != /* ]]; then
-        cce_fact path.directory "$directory" '절대 경로이며 root 소유, 그룹 및 기타 사용자 쓰기 금지' '상대 경로' fail
+        cce_record path.directory "$directory" '절대 경로이며 root 소유, 그룹 및 기타 사용자 쓰기 금지' '상대 경로' fail
         failed=true
         continue
       fi
 
       if [[ ! -d $directory ]]; then
-        cce_fact path.directory "$directory" '존재하는 디렉터리이며 root 소유, 그룹 및 기타 사용자 쓰기 금지' '디렉터리가 없거나 접근할 수 없음' fail
+        cce_record path.directory "$directory" '존재하는 디렉터리이며 root 소유, 그룹 및 기타 사용자 쓰기 금지' '디렉터리가 없거나 접근할 수 없음' fail
         failed=true
         continue
       fi
 
-      metadata=$(cce_file_stat "$directory") || {
+      metadata=$(cce_file_stat "$directory" follow) || {
         cce_manual path.directory "$directory" 'PATH 디렉터리의 소유자와 권한을 확인할 수 없습니다.' manual_review_required
         return
       }
@@ -106,7 +106,7 @@ cce_check() {
       if cce_mode_ok "$uid" "$mode" 0755 0; then
         cce_fact path.directory "$directory" 'root 소유, 그룹 및 기타 사용자 쓰기 금지' "$metadata" pass
       else
-        cce_fact path.directory "$directory" 'root 소유, 그룹 및 기타 사용자 쓰기 금지' "$metadata" fail
+        cce_record path.directory "$directory" 'root 소유, 그룹 및 기타 사용자 쓰기 금지' "$metadata" fail
         failed=true
       fi
     done

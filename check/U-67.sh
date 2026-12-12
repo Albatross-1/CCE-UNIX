@@ -8,7 +8,7 @@ readonly cce_title='로그 디렉터리 소유자 및 권한 설정'
 
 cce_check() {
     cce_root || return
-    local directory=/var/log expected='UID 0, 권한 0644 이하' fd pid path kind uid mode resolved metadata result=pass
+    local directory=${CCE_LOG_DIR:-/var/log} expected='UID 0, 권한 0644 이하' fd pid path kind uid mode resolved metadata result=pass
     local count=0 violations=0 unverified=0
     if [[ ! -d $directory ]]; then
         cce_manual log.permissions "$directory" '로컬 로그 디렉터리를 확인하지 못했습니다.'
@@ -48,7 +48,7 @@ cce_check() {
         if ! cce_mode_ok "$uid" "$mode" 644; then
             violations=$((violations+1))
             # 상세 근거는 처음 20건까지 남기고 전체 위반 건수는 계속 집계한다.
-            if (( violations <= 20 )); then
+            if (( violations <= 20 )) || [[ ${CCE_FIX_ALL_LOG_EVIDENCE:-0} == 1 ]]; then
                 cce_record log.file "$path" "$expected" "uid=$uid, 권한=$mode" fail
             fi
         fi

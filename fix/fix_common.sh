@@ -22,6 +22,7 @@ BEFORE_CHECK=
 AFTER_CHECK=
 MESSAGES=()
 CHANGES=()
+FIX_CHECK_ARGS=()
 SAVED=()
 TEMPS=()
 LOCKS=()
@@ -50,7 +51,7 @@ lock_accounts() {
 
 run_check() {
     local raw rc=0
-    raw=$(timeout 60 bash "$CHECK_DIR/${CHECK_SCRIPT:-$CODE.sh}") || rc=$?
+    raw=$(timeout 60 bash "$CHECK_DIR/${CHECK_SCRIPT:-$CODE.sh}" "${FIX_CHECK_ARGS[@]}") || rc=$?
     CHECK_OUT=$(printf '%s' "$raw" | state check "$CODE" "$rc") || return 3
     CHECK_STATUS=$(printf '%s' "$CHECK_OUT" | state status) || return 3
     CHECK_RC=$rc
@@ -215,7 +216,7 @@ fix_main() {
     fi
     if [[ $OPERATION == apply ]]; then
         case $CODE in
-            U-01|U-03|U-06) (( consent )) || die '--accept-access-impact 동의가 필요합니다.' ;;
+            U-01|U-03|U-06|U-27|U-34|U-36|U-38|U-43|U-44|U-52) (( consent )) || die '--accept-access-impact 동의가 필요합니다.' ;;
             U-18)
                 if [[ -z $FIX_POLICY ]]; then
                     FIX_POLICY=inspect

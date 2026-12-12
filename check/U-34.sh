@@ -16,7 +16,8 @@ ETC=${ETC_DIR:-/etc}
 cce_check() {
     local file entries
     local expected='Finger 비활성'
-    cce_network boot && cce_service 'finger|fingerd|in\.fingerd' tcp 79 || return
+    cce_service_rule U-34
+    cce_network boot && cce_service "$CCE_UNIT_NAMES" "$CCE_PROTO" "$CCE_PORTS" || return
     if cce_service_present; then
         cce_record finger.service 'systemctl, ss' "$expected" 'Finger 유닛 또는 TCP 79 리스너 발견' fail
     else

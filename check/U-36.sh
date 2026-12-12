@@ -17,13 +17,14 @@ readonly cce_usage='[--unused]'
 ETC=${ETC_DIR:-/etc}
 
 cce_check() {
-    local names='rlogin|rlogind|rsh|rshd|rexec|rexecd|in\.(rlogind|rshd|rexecd)' verdict=manual
+    local verdict=manual
     case $#:${1-} in
         0:) ;;
         1:--unused) verdict=fail ;;
         *) cce_manual check arguments '사용법: --unused' invalid_arguments; return ;;
     esac
-    cce_network boot && cce_service "$names|rlogin-server|rsh-server|rexec-server" tcp '512|513|514' || return
+    cce_service_rule U-36
+    cce_network boot && cce_service "$CCE_UNIT_NAMES" "$CCE_PROTO" "$CCE_PORTS" || return
 
     # 백업·클러스터에서 필요한 서비스인지는 로컬 설정만으로 판단하기 어려워요.
     if cce_service_present && [[ $verdict == fail ]]; then
@@ -34,7 +35,7 @@ cce_check() {
     else
         cce_record rservices.service 'systemctl, ss' 'r 계열 서비스 비활성' '관련 유닛과 리스너 없음' pass
     fi
-    cce_legacy_services "$ETC" "$names|login|shell|exec|512|513|514" rservices "$verdict"
+    cce_legacy_services "$ETC" "$CCE_LEGACY_NAMES" rservices "$verdict"
 }
 
 cce_run_check "$@"

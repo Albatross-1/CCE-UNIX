@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -120,6 +121,49 @@ def describe(code, title, script, raw):
     }
 
 
+def rewrite(path, transform, value):
+    text = path.read_bytes().decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    if transform == "umask":
+        for change in value.split():
+            number, mask = change.split(":")
+            index = int(number) - 1
+            original = lines[index]
+            line = re.fullmatch(
+                r"(\s*(?:UMASK|umask)[ \t]+)([0-7]+)([ \t]*;?[ \t]*(?:#[^\r\n]*)?\r?\n?)", original
+            )
+            if not line or line[2] != mask:
+                raise ValueError(f"계획 이후 UMASK가 바뀌었습니다: {path}:{number}")
+            lines[index] = line[1] + format(int(mask, 8) | 0o22, "03o") + line[3]
+    elif transform == "trust":
+        lines = ["# CCE disabled: " + line if any(word.startswith("+") for word in line.split("#", 1)[0].split())
+                 else line for line in lines]
+    elif transform == "inetd":
+        service = re.compile(value)
+        for index, line in enumerate(lines):
+            fields = line.split("#", 1)[0].split()
+            if fields and service.fullmatch(fields[0].split("/", 1)[0]):
+                lines[index] = "# CCE disabled: " + line
+    elif transform == "xinetd":
+        service = re.compile(value)
+        selected = False
+        for index, line in enumerate(lines):
+            active = line.split("#", 1)[0].strip()
+            section = re.fullmatch(r"service\s+([^\s{}]+)\s*\{?", active)
+            if section:
+                selected = bool(service.fullmatch(section[1]))
+            elif active == "}":
+                selected = False
+            elif selected and re.fullmatch(r"disable\s*=\s*no", active):
+                lines[index] = re.sub(r"^(\s*disable\s*=\s*)no", r"\g<1>yes", line)
+    else:
+        raise ValueError("지원하지 않는 설정 변경입니다.")
+    updated = "".join(lines)
+    if updated == text and transform != "trust":
+        raise ValueError(f"변경 대상 설정을 찾지 못했습니다: {path}")
+    return updated.encode("utf-8")
+
+
 def main():
     action, *args = sys.argv[1:]
     if action == "describe":
@@ -159,6 +203,14 @@ def main():
         return
     if action == "status":
         print(json.load(sys.stdin)["status"])
+        return
+    if action == "failed-facts":
+        for item in json.load(sys.stdin).get("evidence_items", []):
+            if item.get("result") == "fail":
+                values = [item[key] for key in ("key", "source", "observed", "expected")]
+                if any(not isinstance(value, str) or any(ord(char) < 32 for char in value) for value in values):
+                    raise ValueError("자동 조치에서 사용할 수 없는 점검 근거입니다.")
+                print(*values, sep="\t")
         return
     if action == "items":
         for item in json.load(sys.stdin).get("evidence_items", []):
@@ -210,6 +262,13 @@ def main():
                 raise ValueError(f"백업 중 파일이 바뀌었습니다: {path}")
         records.append(entry)
         save(root, data)
+    elif action in {"rewrite", "verify-before"}:
+        path = Path(args[2])
+        entry, = (item for item in records if item["path"] == str(path) and not item["metadata_only"])
+        if entry_fingerprint(path, entry) != entry["before"]:
+            raise ValueError(f"백업 이후 대상 파일이 바뀌었습니다: {path}")
+        if action == "rewrite":
+            sys.stdout.buffer.write(rewrite(path, *args[3:]))
     elif action == "metadata":
         _, _, filename, uid, mode = args
         entry, = (item for item in records if item["path"] == filename and item["metadata_only"])
@@ -253,6 +312,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.CalledProcessError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(3)

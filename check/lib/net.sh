@@ -196,3 +196,20 @@ cce_legacy_services() {
         fi
     done
 }
+
+# Approved service identities are shared by the checks and fixes.
+cce_service_rule() {
+    case $1 in
+        U-34) CCE_UNIT_NAMES='finger|fingerd|in\.fingerd'; CCE_PROTO=tcp; CCE_PORTS=79; CCE_LEGACY_NAMES='finger|79' ;;
+        U-36) CCE_UNIT_NAMES='rlogin|rlogind|rsh|rshd|rexec|rexecd|in\.(rlogind|rshd|rexecd)|rlogin-server|rsh-server|rexec-server'
+            CCE_PROTO=tcp; CCE_PORTS='512|513|514'; CCE_LEGACY_NAMES="$CCE_UNIT_NAMES|login|shell|exec|512|513|514" ;;
+        U-38) CCE_UNIT_NAMES='((in\.)?(echo|discard|daytime|chargen)(d)?)([-_.](tcp|udp|stream|dgram))?'
+            CCE_PROTO='tcp|udp'; CCE_PORTS='7|9|13|19'; CCE_LEGACY_NAMES='echo|discard|daytime|chargen|7|9|13|19' ;;
+        U-43) CCE_UNIT_NAMES='ypserv|ypbind|ypxfrd|yppasswdd|rpc\.yppasswdd|rpc\.ypupdated|nis|nisplus|nisd|rpc\.nisd|nis_cachemgr'
+            CCE_PROTO='tcp|udp'; CCE_PORTS=0; CCE_LEGACY_NAMES= ;;
+        U-44) CCE_UNIT_NAMES='tftp|tftpd-hpa|in\.tftpd|talk|ntalk|in\.talkd|in\.ntalkd'
+            CCE_PROTO=udp; CCE_PORTS='69|517|518'; CCE_LEGACY_NAMES='tftp|talk|ntalk' ;;
+        U-52) CCE_UNIT_NAMES='telnet|telnetd|in\.telnetd'; CCE_PROTO=tcp; CCE_PORTS=23; CCE_LEGACY_NAMES="$CCE_UNIT_NAMES" ;;
+        *) return 2 ;;
+    esac
+}

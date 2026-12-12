@@ -76,7 +76,7 @@ cce_check() {
         cce_manual trust.accounts 'getent passwd' '계정 및 홈 디렉터리 목록을 조회하지 못했습니다.'
         return
     fi
-    check_trust_file /etc/hosts.equiv 0
+    check_trust_file "${ETC_DIR:-/etc}/hosts.equiv" 0
     # 시스템 계정과 root도 포함한다. 로그인 셸에 따른 제외는 하지 않는다.
     while IFS=: read -r name password uid gid gecos home shell; do
         if [[ ! $uid =~ ^[0-9]+$ || $home != /* ]]; then

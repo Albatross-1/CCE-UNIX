@@ -48,26 +48,20 @@ cce_check() {
       if [[ $uid != 0 && $uid != "$account_uid" ]] ||
         (( (8#$mode & 0022) != 0 )); then
         (( failed += 1 ))
-        cce_fact file.environment.permissions "$file" "$expected" \
+        cce_record file.environment.permissions "$file" "$expected" \
           "계정 $account (UID $account_uid), 파일 소유 UID $uid, 권한 $mode" fail
       fi
     done
   done <<<"$accounts"
 
-  if (( failed > 0 )); then
-    cce_manual "$summary_key" /etc/passwd \
-      "점검 ${checked}건 중 기준 위반 ${failed}건, 확인 불가 ${incomplete}건." \
-      criteria_not_met
-    return 1
-  fi
-
   if (( incomplete > 0 || homes == 0 )); then
     cce_manual "$summary_key" /etc/passwd \
-      "홈 경로가 있는 계정 ${homes}개, 점검 ${checked}건, 확인 불가 ${incomplete}건." \
+      "홈 경로가 있는 계정 ${homes}개, 점검 ${checked}건, 기준 위반 ${failed}건, 확인 불가 ${incomplete}건." \
       manual_review_required
     return
   fi
 
+  (( failed == 0 )) || return 1
   cce_fact "$summary_key" /etc/passwd "$expected" \
     "홈 경로가 있는 계정 ${homes}개, 점검 ${checked}건, 기준 위반 0건" pass
   return 0

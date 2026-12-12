@@ -26,7 +26,7 @@ allowed_service() {
 ETC=${ETC_DIR:-/etc}
 
 cce_check() {
-    local names='echo|discard|daytime|chargen' result=pass allowed_services= strict=false unit line others=
+    local result=pass allowed_services= strict=false unit line others=
     case $#:${1-} in
         0:) ;;
         2:--allow-services)
@@ -35,14 +35,14 @@ cce_check() {
             allowed_services=$2 strict=true ;;
         *) cce_manual check arguments '사용법: --allow-services 이름,이름' invalid_arguments; return ;;
     esac
-    cce_network boot &&
-        cce_service '((in\.)?(echo|discard|daytime|chargen)(d)?)([-_.](tcp|udp|stream|dgram))?' 'tcp|udp' '7|9|13|19' || return
+    cce_service_rule U-38
+    cce_network boot && cce_service "$CCE_UNIT_NAMES" "$CCE_PROTO" "$CCE_PORTS" || return
     if cce_service_present; then
         result=fail
     fi
     cce_record dos.legacy 'systemctl, ss' 'echo, discard, daytime, chargen 비활성' \
         "활성 유닛 ${#service_active[@]}개, 자동 시작 유닛 ${#service_enabled[@]}개, 리스너 ${#service_sockets[@]}개" "$result"
-    cce_legacy_services "$ETC" "$names|7|9|13|19" dos fail
+    cce_legacy_services "$ETC" $CCE_LEGACY_NAMES dos fail
 
     # 시간 동기화·이름 조회·모니터링은 필요한 서버도 있어 활성 상태만으로 취약 판정하지 않아요.
     cce_service 'ntp|ntpd|ntpsec|chronyd|named|bind9|dnsmasq|unbound|systemd-resolved|snmpd|snmptrapd' 'tcp|udp' '53|123|161|162' || return
