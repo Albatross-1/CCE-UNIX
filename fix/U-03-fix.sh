@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # /fix/U-03-fix.sh
-# U-03 조치: 비밀번호를 10번 틀리면 계정 잠그기 (Debian·Ubuntu는 pam-auth-update, RPM 계열은 authselect)
+# U-03 조치: 비밀번호를 10번 틀리면 계정 잠그기 (Debian·Ubuntu는 pam-auth-update, RPM 계열은 authselect 또는 PAM 파일)
 #
-# [바꾸는 것] faillock.conf 의 deny, unlock_time, silent + authselect 의 with-faillock
+# [바꾸는 것] faillock.conf 의 deny, unlock_time, silent + PAM 잠금 설정
 # [주의] 다른 터미널에 root 셸(sudo -i)을 열어 둔 상태에서 실행하세요.
 # [실행] sudo bash fix/U-03-fix.sh --dry-run    (바꿀 내용만 보기)
 #        sudo bash fix/U-03-fix.sh --apply --accept-access-impact
@@ -50,6 +50,23 @@ pam_ok() {
 
 add_plan() { PLAN+=("$1|$2"); CHANGES+=("faillock.conf: $2"); }
 
+DIRECT_STACKS=()
+
+# sufficient 인증 성공 시 authfail을 건너뛰고 account에서 실패 기록을 초기화한다.
+render_direct_stack() {
+    awk '
+        $1 == "auth" && !pre++ { print "auth required pam_faillock.so preauth silent" }
+        $1 == "auth" && $2 == "sufficient" && $3 == "pam_unix.so" { unix_ok = 1 }
+        $1 == "auth" && $2 == "required" && $3 == "pam_deny.so" && unix_ok {
+            print "auth [default=die] pam_faillock.so authfail"
+            fail++
+        }
+        $1 == "account" && !acct++ { print "account required pam_faillock.so" }
+        { print }
+        END { if (fail != 1 || !acct) exit 1 }
+    ' "$1"
+}
+
 fix_plan() {
     local profile features value path
     local -a stacks
@@ -60,13 +77,18 @@ fix_plan() {
         command -v pam-auth-update >/dev/null || die 'pam-auth-update가 필요합니다.'
         PAM_BACKEND=debian
         stacks=("$ETC/pam.d/common-auth")
-    else
-        command -v authselect >/dev/null || die 'authselect가 필요합니다.'
+    elif command -v authselect >/dev/null; then
         PAM_BACKEND=authselect
         authselect check >&2 || die 'authselect 설정이 유효하지 않습니다.'
         read -r profile features <<< "$(authselect current --raw)"
         [[ -n $profile ]] || die 'authselect 프로필 확인 실패'
         stacks=("$ETC/pam.d/system-auth" "$ETC/pam.d/password-auth")
+    elif (source /etc/os-release && [[ " $ID ${ID_LIKE:-} " =~ " "(rhel|fedora|amzn|centos)" " ]]); then
+        PAM_BACKEND=direct
+        stacks=("$ETC/pam.d/system-auth" "$ETC/pam.d/password-auth")
+        TARGET="$CONF, ${stacks[*]}"
+    else
+        die '지원하지 않는 PAM 환경입니다.'
     fi
     for path in "${stacks[@]}"; do [[ -f $path ]] || die "PAM 스택이 없습니다: $path"; done
     if grep -qsE '^[^#]*pam_tally2?\.so' "${stacks[@]}"; then
@@ -84,6 +106,17 @@ fix_plan() {
             pam_profile cce-faillock-authfail 0 Primary Auth '[default=die] pam_faillock.so authfail'
             pam_profile cce-faillock-authsucc 0 Additional Auth 'required pam_faillock.so authsucc'
         fi
+    elif [[ $PAM_BACKEND == direct ]]; then
+        for path in "${stacks[@]}"; do
+            [[ ! -L $path ]] || die "PAM 링크는 직접 수정할 수 없습니다: $path"
+            pam_ok "$path" && continue
+            if grep -Eq '^[^#]*pam_faillock[.]so' "$path"; then
+                die "기존 pam_faillock 설정을 확인하세요: $path"
+            fi
+            render_direct_stack "$path" >/dev/null || die "지원하지 않는 PAM 구성: $path"
+            DIRECT_STACKS+=("$path")
+            CHANGES+=("$path: pam_faillock 추가")
+        done
     elif [[ " $features " != *' with-faillock '* ]]; then
         authselect list-features "$profile" | grep -Fxq with-faillock ||
             die "$profile 프로필이 with-faillock 기능을 지원해야 합니다."
@@ -92,8 +125,9 @@ fix_plan() {
 }
 
 fix_apply() {
-    local item key line name
+    local item key line name path
     backup_file "$CONF"
+    for path in "${DIRECT_STACKS[@]}"; do backup_file "$path"; done
     if [[ $PAM_BACKEND == debian ]]; then pam_backup_debian; fi
     APPLIED=1
     for item in "${PLAN[@]}"; do
@@ -104,6 +138,16 @@ fix_apply() {
     done
     if [[ $PAM_BACKEND == debian ]]; then
         pam_apply_debian
+        return
+    fi
+    if [[ $PAM_BACKEND == direct ]]; then
+        for path in "${DIRECT_STACKS[@]}"; do
+            make_temp "$path.XXXXXXXX"
+            cp -p -- "$path" "$REPLY"
+            render_direct_stack "$path" > "$REPLY"
+            pam_ok "$REPLY" || die "PAM 설정 검증 실패: $path"
+            replace_file "$REPLY" "$path"
+        done
         return
     fi
     if (( ENABLE_FEATURE )); then
