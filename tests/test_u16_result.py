@@ -36,6 +36,9 @@ class U16Result(unittest.TestCase):
         self.assertTrue(0 < len(snippet["title"]) <= 200)
         lines = snippet["lines"]
         self.assertEqual(len(lines), 20)
+        self.assertEqual(lines[-1], "# … 외 46줄은 현재 상태 표를 참고해 같은 방식으로 고치세요.")
+        self.assertEqual(report["verdict_reason"].count("/etc/passwd"), 1)
+        self.assertEqual(rows[0]["note"], "/etc/passwd 소유자·권한")
         self.assertEqual(lines[0], "# 실행: 모든 서버 | 재시작: 불필요")
         self.assertTrue(any(line.startswith("chmod ") for line in lines))
         for line in lines:

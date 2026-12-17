@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 cce_title='U-17 시스템 시작 스크립트 권한 설정'
+cce_criterion='시작 스크립트 소유자·권한 기준'
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux modes || exit 2
 

@@ -10,6 +10,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts config || exit 2
 
 cce_title='관리자 그룹 최소 계정'
+cce_criterion='관리자 그룹의 최소 권한 기준'
 ETC=${ETC_DIR:-/etc}
 CONF=${U08_CONF:-"$(dirname -- "${BASH_SOURCE[0]}")/U-08.conf"}
 

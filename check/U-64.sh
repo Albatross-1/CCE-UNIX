@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config || exit 2
 
 readonly cce_title='주기적 보안 패치 및 벤더 권고사항 적용'
+cce_criterion='보안 패치와 공급사 권고 적용 기준'
 
 readonly cce_usage='[--policy FILE]'
 

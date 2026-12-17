@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='expn, vrfy 명령어 제한'
+cce_criterion='메일 주소 조회 명령(EXPN·VRFY) 제한 기준'
 
 cce_mail_product() {
     local unit base product=

@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='스팸 메일 릴레이 제한'
+cce_criterion='외부 메일 릴레이 제한 기준'
 
 cce_mail_product() {
     local unit base product=

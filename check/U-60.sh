@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net snmp || exit 2
 
 readonly cce_title='SNMP Community String 복잡성 설정'
+cce_criterion='SNMP 커뮤니티 문자열 복잡도 기준'
 
 # Community String과 SNMPv3 암호의 복잡도를 확인하고 결과에는 충족 여부만 남긴다.
 snmp_secret_strength() {

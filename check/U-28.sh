@@ -13,6 +13,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux ip || exit 2
 
 cce_title='접속 IP 및 포트 제한'
+cce_criterion='접속 IP와 포트 제한 기준'
 readonly cce_usage='[--strict]'
 
 cce_check() {

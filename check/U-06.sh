@@ -13,6 +13,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts modes || exit 2
 
 cce_title='su 기능 제한'
+cce_criterion='su 명령 사용 권한 기준'
 ETC=${ETC_DIR:-/etc}
 SU_LIST=${SU_PATHS:-"/usr/bin/su /bin/su"}
 

@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net ip ftp || exit 2
 
 readonly cce_title='로그인 시 경고 메시지 설정'
+cce_criterion='로그인 경고 문구 표시 기준'
 
 # 운영체제나 제품 정보 노출을 먼저 검사한다. 노출 없이 경고가 있으면 양호다.
 banner_record() {

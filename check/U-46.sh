@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='일반 사용자의 메일 서비스 실행 방지'
+cce_criterion='일반 사용자의 메일 서비스 실행 제한 기준'
 
 cce_mail_product() {
     local unit base product=

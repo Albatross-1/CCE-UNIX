@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux modes || exit 2
 
 readonly cce_title='sudo 명령어 접근 관리'
+cce_criterion='sudo 명령 접근 제한 기준'
 
 # sudoers가 일반 파일이고 root 소유이며 허용된 권한 비트만 있는지 확인한다.
 cce_check() {

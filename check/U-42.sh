@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='불필요한 RPC 서비스 비활성화'
+cce_criterion='불필요한 RPC 서비스 비활성화 기준'
 
 cce_check() {
 

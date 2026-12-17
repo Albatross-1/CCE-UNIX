@@ -5,6 +5,7 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result || exit 2
 
 readonly cce_title='FTP 서비스 정보 노출 제한'
+cce_criterion='FTP 접속 배너 정보 노출 제한 기준'
 readonly DISCLOSURE_PATTERN='(vsftpd|proftpd|pure-?ftpd|[0-9]+\.[0-9]+(\.[0-9]+)?)'
 
 # 상태나 배너를 확인할 수 없으면 그 이유를 판정 결과에 남긴다.

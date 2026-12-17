@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='NIS, NIS+ 점검'
+cce_criterion='NIS·NIS+ 서비스 제한 기준'
 
 cce_check() {
     local etc=${ETC_DIR:-/etc} proc= name nss_sources= compat= result=pass network=미확인

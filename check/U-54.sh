@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net ftp || exit 2
 
 readonly cce_title='암호화되지 않는 FTP 서비스 비활성화'
+cce_criterion='평문 FTP 서비스 비활성화 기준'
 
 # 접속 가능한 계정에 대해 로그인과 데이터 전송 모두에 TLS를 강제하는지 확인한다.
 check_ftp_tls() {

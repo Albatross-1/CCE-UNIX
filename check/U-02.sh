@@ -10,6 +10,8 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='비밀번호 관리정책 설정'
+cce_criterion='비밀번호 복잡도(pam_pwquality)·재사용 및 사용기간 기준'
+cce_fix_title='비밀번호 복잡도와 사용기간 설정'
 ETC=${ETC_DIR:-/etc}
 
 # 지켜야 할 기준 숫자
@@ -218,6 +220,52 @@ cce_check() {
         cce_fact shadow.accounts "$ETC/shadow" '기존 계정 변경은 별도 승인' '정책 범위만 확인' pass
     else
         check_accounts
+    fi
+}
+
+cce_policy_snippet() {
+    local i key option setting value first= file warning
+    local -A seen=()
+    cce_snippet_line '# 실행: 모든 서버 | 재시작: 불필요'
+    cce_snippet_line '# 주의! 비밀번호 변경 시 새 정책이 적용됩니다. 별도의 관리자 세션을 유지하세요.'
+    for i; do
+        key=${cce_keys[i]}
+        option=${key##*.}
+        value=${cce_current[i]}
+        warning=
+        case $key in
+            shadow.*) warning='기존 계정의 사용기간 변경은 별도 승인이 필요합니다.' ;;
+            *.pwquality.*) file=pwquality.conf ;;
+            *.pwhistory.*) file=pwhistory.conf ;;
+            login_defs.*) file=login.defs ;;
+            *) continue ;;
+        esac
+        case $option in
+            minlen) setting='minlen = 8' ;;
+            dcredit|ucredit|lcredit|ocredit) setting="$option = -1" ;;
+            enforce_for_root) setting=enforce_for_root ;;
+            remember) setting='remember = 4' ;;
+            PASS_MAX_DAYS) setting='PASS_MAX_DAYS 90' ;;
+            PASS_MIN_DAYS) setting='PASS_MIN_DAYS 1' ;;
+            aging) ;;
+            *) warning='PAM 모듈의 적용 여부와 순서를 직접 확인하세요.' ;;
+        esac
+        if [[ ${cce_sources[i]} == */pam.d/* && $option != module ]]; then
+            warning='PAM 모듈에 직접 지정된 옵션과 순서를 먼저 확인하세요.'
+        fi
+        if [[ -n $warning ]]; then
+            if [[ ! ${seen[$warning]+set} ]]; then cce_snippet_line "# 주의! $warning"; fi
+            seen[$warning]=1
+            continue
+        fi
+        [[ ! ${seen[$file:$option]+set} ]] || continue
+        seen[$file:$option]=1
+        [[ $value =~ ^-?[0-9]+$ ]] || value='설정 없음'
+        cce_snippet_line "# $file · $setting   # 현재: $value"
+        first=${first:-$option $value}
+    done
+    if [[ -n $first ]]; then
+        cce_snippet_line "sudo bash fix/U-02-fix.sh --apply --config-only   # 현재: $first"
     fi
 }
 

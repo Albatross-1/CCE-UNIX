@@ -13,6 +13,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='안전한 비밀번호 암호화 알고리즘 사용'
+cce_criterion='안전한 비밀번호 해시 사용 기준'
 ETC=${ETC_DIR:-/etc}
 GOOD='SHA-256, SHA-512, yescrypt'
 

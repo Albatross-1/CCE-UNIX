@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts || exit 2
 
 cce_title='root 이외의 UID 0 금지'
+cce_criterion='UID 0의 root 전용 사용 기준'
 ETC=${ETC_DIR:-/etc}
 
 add() { printf -v "$1" '%s' "${!1:+${!1},}$2"; }   # 이름을 쉼표로 이어 붙이기

@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net config |
 
 
 readonly cce_title='DNS 서비스의 취약한 동적 업데이트 설정 금지'
+cce_criterion='DNS 동적 업데이트 제한 기준'
 
 cce_named_config() {
     local cmdline config chroot

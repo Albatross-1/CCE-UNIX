@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net modes co
 
 
 readonly cce_title='NFS 접근 통제'
+cce_criterion='NFS 공유 접근 제한 기준'
 
 cce_check() {
 

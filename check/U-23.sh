@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 cce_title='U-23 SUID, SGID, Sticky bit 설정 파일 점검'
+cce_criterion='특수 권한(SUID·SGID·Sticky bit) 제한 기준'
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 

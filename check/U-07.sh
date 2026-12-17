@@ -14,6 +14,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts config || exit 2
 
 cce_title='불필요한 계정 제거'
+cce_criterion='불필요한 계정 제거 기준'
 readonly cce_usage='[--allow 계정,계정]'
 ETC=${ETC_DIR:-/etc}
 CONF=${U07_CONF:-"$(dirname -- "${BASH_SOURCE[0]}")/U-07.conf"}   # 선택 사항인 설정 파일

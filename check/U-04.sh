@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='비밀번호 파일 보호'
+cce_criterion='비밀번호의 shadow 분리 저장 기준'
 ETC=${ETC_DIR:-/etc}
 
 # 이름을 쉼표로 이어 붙여서 표시. 사용: add 변수이름 값

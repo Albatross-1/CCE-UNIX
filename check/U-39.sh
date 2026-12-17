@@ -13,6 +13,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 2
 
 cce_title='불필요한 NFS 서비스 비활성화'
+cce_criterion='불필요한 NFS 서비스 비활성화 기준'
 readonly cce_usage='[--unused]'
 
 cce_check() {

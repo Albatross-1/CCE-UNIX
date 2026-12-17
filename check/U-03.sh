@@ -11,6 +11,8 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='계정 잠금 임계값 설정'
+cce_criterion='계정 잠금 임계값(로그인 실패 1~10회) 기준'
+cce_fix_title='로그인 실패 시 계정 잠금 설정'
 ETC=${ETC_DIR:-/etc}
 MAX=10           # 이 횟수 이하로 잠가야함
 
@@ -78,6 +80,41 @@ cce_check() {
         done <<< "$lines"
     done
     (( found )) || cce_record pam_file "$ETC/pam.d" '로그인 설정 파일 있음' '없음' manual
+}
+
+cce_policy_snippet() {
+    local i conf=$ETC/security/faillock.conf value unlock
+    cce_snippet_line '# 실행: 모든 서버 | 재시작: 불필요'
+    cce_snippet_line '# 주의! 인증 실패가 누적되면 계정이 잠깁니다. 복구용 관리자 세션을 유지하세요.'
+    for i; do
+        if [[ ${cce_keys[i]} == *pam_tally* || ( ${cce_keys[i]} == *:deny && ${cce_sources[i]} != *" -> $conf" ) ]]; then
+            cce_snippet_line '# 주의! PAM에 직접 지정한 deny, 별도 설정 파일 또는 기존 pam_tally 설정을 먼저 확인하세요.'
+            return
+        fi
+    done
+    if [[ ! -r $conf ]]; then
+        cce_snippet_line '# 주의! /etc/security/faillock.conf 파일과 읽기 권한을 확인하세요.'
+        return
+    fi
+    value=$(get_kv "$conf" deny)
+    if [[ ! $value =~ ^[0-9]+$ ]] || (( 10#$value < 1 || 10#$value > 10 )); then
+        [[ $value =~ ^[0-9]+$ ]] || value=미설정
+        cce_snippet_line "# faillock.conf · deny = 10   # 현재: $value"
+    fi
+    unlock=$(get_kv "$conf" unlock_time)
+    if [[ ! $unlock =~ ^([0-9]+|never)$ ]]; then
+        cce_snippet_line '# faillock.conf · unlock_time = 120   # 현재: 유효한 설정 없음'
+    fi
+    if ! grep -Eq '^[[:space:]]*silent([[:space:]=#]|$)' "$conf"; then
+        cce_snippet_line '# faillock.conf · silent   # 현재: 미설정'
+    fi
+    if [[ ${cce_keys[$1]} == *.lock_module ]]; then
+        cce_snippet_line '# PAM 로그인 정책에 pam_faillock.so 적용'
+        value='잠금 모듈 미적용'
+    else
+        value="deny $value"
+    fi
+    cce_snippet_line "sudo bash fix/U-03-fix.sh --apply --accept-access-impact   # 현재: $value"
 }
 
 cce_run_check "$@"

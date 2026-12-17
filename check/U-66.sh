@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config || exit 2
 
 readonly cce_title='정책에 따른 시스템 로깅 설정'
+cce_criterion='시스템 로그 수집 정책 기준'
 
 readonly cce_usage='[--policy FILE]'
 readonly selector_pattern='^([a-zA-Z_0-9*,]+\.([!=]*[a-zA-Z_0-9]+|\*))([;][a-zA-Z_0-9*,]+\.([!=]*[a-zA-Z_0-9]+|\*))*$'
