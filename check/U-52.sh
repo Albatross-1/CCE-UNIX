@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='Telnet 서비스 비활성화'
+cce_criterion='Telnet 서비스 비활성화 기준'
 
 cce_check() {
 

@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux ip || exit 2
 
 readonly cce_title='NTP 및 시각 동기화 설정'
+cce_criterion='시스템 시각 동기화 기준'
 
 readonly cce_usage='[--approved-source SOURCE ...]'
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 cce_title='U-15 파일 및 디렉터리 소유자 설정'
+cce_criterion='파일과 디렉터리의 소유자 유효성 기준'
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 

@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 readonly cce_title='FTP 계정 Shell 제한'
+cce_criterion='FTP 계정의 로그인 셸 제한 기준'
 
 cce_check() {
     local entry rc shell result=fail

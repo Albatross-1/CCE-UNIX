@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='숨겨진 파일 및 디렉토리 검색 및 제거'
+cce_criterion='숨김 파일과 디렉터리 관리 기준'
 cce_usage='사용법: bash check/U-33.sh [검색할 절대 경로]'
 
 cce_check() {

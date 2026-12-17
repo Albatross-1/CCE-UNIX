@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 cce_title='U-14 root 홈, 패스 디렉터리 권한 및 패스 설정'
+cce_criterion='root 홈과 PATH의 소유자·권한 기준'
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux modes accounts || exit 2
 

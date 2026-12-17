@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 cce_title='U-26 /dev에 존재하지 않는 device 파일 점검'
+cce_criterion='/dev 일반 파일 제한 기준'
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 

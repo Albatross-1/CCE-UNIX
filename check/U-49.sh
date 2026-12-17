@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='DNS 보안 버전 패치'
+cce_criterion='DNS 보안 패치 기준'
 
 cce_check() {
     # 53번 포트 일반 검색 시 systemd-resolved 오탐 방지를 위해 BIND 유닛/프로세스만 확인

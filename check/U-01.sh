@@ -13,6 +13,8 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 2
 
 cce_title='root 계정 원격 접속 제한'   # 결과에 표시될 항목 이름
+cce_criterion='root 원격 접속 차단 기준'
+cce_fix_title='SSH root 로그인 차단'
 ETC=${ETC_DIR:-/etc}                   # 설정 파일 폴더 (보통 /etc)
 
 # 2) SSH(암호화된 원격 접속) 확인
@@ -92,4 +94,24 @@ cce_check() {
 }
 
 # 5) 공통 함수가 점검을 실행하고 결과(JSON 한 줄)를 출력.
+cce_policy_snippet() {
+    local i value
+    cce_snippet_line '# 실행: 모든 서버 | 재시작: 불필요 (SSH 설정 다시 읽기)'
+    for i; do
+        case ${cce_keys[i]} in
+            ssh.permit_root_login)
+                value=${cce_current[i]}
+                case $value in
+                    yes|without-password|prohibit-password|forced-commands-only) ;;
+                    *) value='허용 설정 확인 필요' ;;
+                esac
+                cce_snippet_line '# 주의! root의 새 SSH 접속이 차단됩니다. 다른 관리자 계정의 SSH와 sudo 접근을 먼저 확인하세요.'
+                cce_snippet_line '# /etc/ssh/sshd_config.d/00-cce-u01.conf에 PermitRootLogin no 설정 후 문법 검사와 reload'
+                cce_snippet_line "sudo bash fix/U-01-fix.sh --apply --accept-access-impact   # 현재: PermitRootLogin $value"
+                ;;
+            telnet.*) cce_snippet_line '# 주의! Telnet은 이 조치로 바뀌지 않습니다. PAM과 /etc/securetty를 직접 확인하세요.' ;;
+        esac
+    done
+}
+
 cce_run_check "$@"

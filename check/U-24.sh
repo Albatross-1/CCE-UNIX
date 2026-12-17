@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 cce_title='U-24 사용자, 시스템 환경변수 파일 소유자 및 권한 설정'
+cce_criterion='사용자 환경 설정 파일 소유자·권한 기준'
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux modes || exit 2
 

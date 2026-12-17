@@ -12,6 +12,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net accounts modes || exit 2
 
 cce_title='$HOME/.rhosts, hosts.equiv 사용 금지'
+cce_criterion='원격 호스트 신뢰 설정 제한 기준'
 
 # 파일이 없으면 신뢰 설정도 없다. 링크는 실제 대상의 속성을 확인한다.
 check_trust_file() {

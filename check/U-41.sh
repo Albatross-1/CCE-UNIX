@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='불필요한 automountd 제거'
+cce_criterion='자동 마운트 서비스 비활성화 기준'
 
 cce_check() {
     cce_network boot && cce_service 'autofs|automountd|automount' 'tcp|udp' '0' || return

@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net ftp || exit 2
 
 cce_title='공유 서비스에 대한 익명 접근 제한 설정'
+cce_criterion='공유 서비스 익명 접근 제한 기준'
 
 check_ftp_anonymous() {
     local value

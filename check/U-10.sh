@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='동일한 UID 금지'
+cce_criterion='계정별 고유 UID 기준'
 ETC=${ETC_DIR:-/etc}
 
 cce_check() {

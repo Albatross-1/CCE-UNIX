@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net ftp || exit 2
 
 readonly cce_title='Ftpusers 파일 설정'
+cce_criterion='FTP 접속 차단 계정 설정 기준'
 
 root_listed() {
     grep -Eq '^[[:space:]]*root[[:space:]]*(#.*)?$' -- "$1"

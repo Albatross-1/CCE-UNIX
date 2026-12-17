@@ -14,6 +14,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts || exit 2
 
 cce_title='세션 종료 시간 설정'
+cce_criterion='유휴 세션 자동 종료 기준'
 ETC=${ETC_DIR:-/etc}
 CSH_LIST=${CSH_PATHS:-"/bin/csh /usr/bin/csh /bin/tcsh /usr/bin/tcsh"}
 

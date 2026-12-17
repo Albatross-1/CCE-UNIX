@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 cce_title='U-25 world writable 파일 점검'
+cce_criterion='기타 사용자 쓰기 권한 제한 기준'
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 

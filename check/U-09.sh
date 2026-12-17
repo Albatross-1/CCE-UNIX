@@ -14,6 +14,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts config || exit 2
 
 cce_title='계정 없는 그룹 제거'
+cce_criterion='소속 계정 없는 그룹 정리 기준'
 readonly cce_usage='[--allow 그룹,그룹]'
 ETC=${ETC_DIR:-/etc}
 CONF=${U09_CONF:-"$(dirname -- "${BASH_SOURCE[0]}")/U-09.conf"}

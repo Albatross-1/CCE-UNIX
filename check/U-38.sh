@@ -13,6 +13,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 2
 
 cce_title='DoS 공격에 취약한 서비스 비활성화'
+cce_criterion='서비스 거부 공격에 취약한 서비스 비활성화 기준'
 readonly cce_usage='[--allow-services 이름,이름]'
 
 # 유닛 이름(확장자·인스턴스 제외) 또는 ss의 프로세스 이름(최대 15자)이 승인 목록에 있는지 확인한다.

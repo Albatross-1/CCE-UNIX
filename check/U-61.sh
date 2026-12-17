@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net ip snmp || exit 2
 
 readonly cce_title='SNMP Access Control 설정'
+cce_criterion='SNMP 접근 제어 기준'
 
 check_snmp_access() {
     local index result observed

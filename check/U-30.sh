@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='UMASK 설정 관리'
+cce_criterion='기본 파일 권한 마스크(umask) 기준'
 ETC=${ETC_DIR:-/etc}
 
 check_umask_file() {

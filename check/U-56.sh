@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net ip ftp || exit 2
 
 readonly cce_title='FTP 서비스 접근 제어 설정'
+cce_criterion='FTP 접근 제어 기준'
 
 # ProFTPD의 LOGIN 블록에서 규칙의 적용 순서와 허용 출발지 목록을 확인한다.
 proftpd_ip_limit() {

@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux modes || exit 2
 
 readonly cce_title='로그 디렉터리 소유자 및 권한 설정'
+cce_criterion='로그 파일 소유자·권한 기준'
 
 cce_check() {
     cce_root || return

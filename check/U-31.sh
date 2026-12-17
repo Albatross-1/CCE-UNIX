@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts modes || exit 2
 
 cce_title='홈 디렉토리 소유자 및 권한 설정'
+cce_criterion='홈 디렉터리 소유자·권한 기준'
 
 cce_check() {
     local records name password uid gid gecos home shell metadata owner mode result

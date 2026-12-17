@@ -144,20 +144,6 @@ cce_scheduler_targets() {
     done
 }
 
-# 표시용 문자열만 저장한다. 명령을 중간에서 자르지 않는다.
-cce_snippet_line() {
-    local LC_ALL=C.UTF-8 line=$1 quoted
-    if (( ${#cce_lines[@]} >= 20 )); then
-        cce_lines[19]='"# 주의! 나머지 조치는 전체 근거를 확인하세요."'
-        return
-    fi
-    if (( ${#line} > 200 )) || [[ $line == *[[:cntrl:]]* ]]; then
-        line='# 주의! 경로를 안전하게 표시할 수 없어 직접 확인이 필요합니다.'
-    fi
-    cce_json_quote "$line" quoted
-    cce_lines+=("$quoted")
-}
-
 cce_metadata_snippet() {
     local code=$1 file=$2 uid=$3 mode=$4 mask=$5 owner_ok=$6 new_mode
     if (( ! ${#cce_lines[@]} )); then

@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 2
 
 cce_title='Finger 서비스 비활성화'
+cce_criterion='Finger 서비스 비활성화 기준'
 ETC=${ETC_DIR:-/etc}
 
 cce_check() {

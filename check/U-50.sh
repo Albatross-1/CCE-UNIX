@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net config |
 
 
 readonly cce_title='DNS Zone Transfer 설정'
+cce_criterion='DNS 영역 전송 제한 기준'
 
 cce_named_config() {
     local cmdline config chroot

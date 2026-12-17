@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 cce_code=linux.auditd.service
 cce_title='감사 서비스 활성화'
+cce_criterion='감사 서비스 활성화 기준'
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux auditd || exit 2
 
 cce_check() {

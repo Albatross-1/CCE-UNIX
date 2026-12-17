@@ -6,6 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux net || exit 
 
 
 readonly cce_title='메일 서비스 버전 점검'
+cce_criterion='메일 서비스 보안 버전 기준'
 
 cce_check() {
     cce_network boot && cce_service 'postfix|sendmail|exim4|exim' 'tcp' '25' || return

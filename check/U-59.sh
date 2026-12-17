@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux config net snmp || exit 2
 
 readonly cce_title='안전한 SNMP 버전 사용'
+cce_criterion='안전한 SNMP 버전 사용 기준'
 
 # v1/v2c 설정이나 Community String 규칙이 있으면 취약으로 기록한다.
 # 레거시 규칙이 없을 때는 SNMPv3 사용자 규칙을 확인한다.

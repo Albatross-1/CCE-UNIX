@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux accounts || exit 2
 
 cce_title='홈 디렉토리로 지정한 디렉토리의 존재 관리'
+cce_criterion='계정별 홈 디렉터리 존재 여부 기준'
 
 cce_check() {
     local records name password uid gid gecos home shell details

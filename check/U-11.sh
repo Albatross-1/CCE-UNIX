@@ -11,6 +11,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/load.sh" result linux || exit 2
 
 cce_title='로그인 불필요 계정의 shell 제한'
+cce_criterion='비로그인 계정의 셸 제한 기준'
 ETC=${ETC_DIR:-/etc}
 # 로그인이 필요 없는 계정 목록 (앞뒤 빈칸은 정확히 비교하기 위한 것)
 TARGETS=' daemon bin sys adm listen nobody nobody4 noaccess diag operator games gopher '
