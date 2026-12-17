@@ -24,7 +24,7 @@ cce_manual() {
     # 기존 사유를 유지하고 처음 두는 사유는 인수나 기본값을 사용한다.
     cce_review_reason=${cce_review_reason:-${4:-manual_review_required}}
     # 받은 점검 키, 출처, 설명으로 근거 항목을 등록한다.
-    cce_fact "$1" "$2" '점검 근거 확인' "$3" fail
+    cce_fact "$1" "$2" '점검 근거 확인' "$3" manual
 }
 
 # Bash의 유효 사용자 ID에서 현재 점검이 root 권한으로 실행되는지 확인한다.

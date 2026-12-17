@@ -72,7 +72,7 @@ cce_metadata_owner() {
 }
 
 cce_metadata_check() {
-    local code=$1 file uid gid mode metadata count=0 result unit rc i mask
+    local code=$1 owner_ok file uid gid mode metadata count=0 result unit rc i mask
     cce_root || return
     cce_metadata_rule "$code" || {
         cce_manual metadata.paths "${ETC_DIR:-/etc}" '점검 경로를 확인할 수 없습니다.'
@@ -91,8 +91,12 @@ cce_metadata_check() {
             count=$((count + 1))
             read -r uid gid mode <<< "$metadata"
             result=fail
-            if cce_metadata_owner "$uid" && cce_mode_ok "$uid" "$mode" "$mask" "$uid"; then
+            owner_ok=false
+            if cce_metadata_owner "$uid"; then owner_ok=true; fi
+            if [[ $owner_ok == true ]] && cce_mode_ok "$uid" "$mode" "$mask" "$uid"; then
                 result=pass
+            else
+                cce_metadata_snippet "$code" "$file" "$uid" "$mode" "$mask" "$owner_ok"
             fi
             cce_record metadata.file "$file" "소유자 기준 및 허용 권한 $mask" "UID=$uid, GID=$gid, 권한=$mode" "$result"
         fi
@@ -138,4 +142,43 @@ cce_scheduler_targets() {
         [[ -e $file || -L $file ]] || continue
         META_FILES+=("$file"); META_MASKS+=(0640)
     done
+}
+
+# 표시용 문자열만 저장한다. 명령을 중간에서 자르지 않는다.
+cce_snippet_line() {
+    local LC_ALL=C.UTF-8 line=$1 quoted
+    if (( ${#cce_lines[@]} >= 20 )); then
+        cce_lines[19]='"# 주의! 나머지 조치는 전체 근거를 확인하세요."'
+        return
+    fi
+    if (( ${#line} > 200 )) || [[ $line == *[[:cntrl:]]* ]]; then
+        line='# 주의! 경로를 안전하게 표시할 수 없어 직접 확인이 필요합니다.'
+    fi
+    cce_json_quote "$line" quoted
+    cce_lines+=("$quoted")
+}
+
+cce_metadata_snippet() {
+    local code=$1 file=$2 uid=$3 mode=$4 mask=$5 owner_ok=$6 new_mode
+    if (( ! ${#cce_lines[@]} )); then
+        cce_snippet_line '# 실행: 모든 서버 | 재시작: 불필요'
+    fi
+    if [[ $code == U-20 ]]; then
+        if (( ${#cce_lines[@]} == 1 )); then
+            cce_snippet_line '# 주의! 설정 파일의 읽기 권한을 제한하면 서비스 접근에 영향을 줄 수 있어 --accept-access-impact 동의가 필요합니다.'
+        fi
+        return 0
+    fi
+    if [[ ! $file =~ ^/[a-zA-Z0-9_./+-]+$ || $file == */../* || $file =~ md5[[:xdigit:]]{32} ||
+          ! $uid =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{1,4}$ ]]; then
+        cce_snippet_line '# 주의! 대상 경로와 소유자 및 권한을 직접 확인하세요.'
+        return
+    fi
+    if [[ $owner_ok == false ]]; then
+        cce_snippet_line "chown root -- $file   # 현재: UID=$uid"
+    fi
+    if (( 8#$mode & ~8#$mask )); then
+        printf -v new_mode '%04o' "$((8#$mode & 8#$mask))"
+        cce_snippet_line "chmod $new_mode -- $file   # 현재: $mode"
+    fi
 }
